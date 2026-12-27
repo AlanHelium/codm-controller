@@ -1,4 +1,4 @@
-namespace CODMControllerProbe;
+﻿namespace CODMControllerProbe;
 
 public sealed class DiagForm:Form
 {
@@ -30,7 +30,7 @@ public sealed class DiagForm:Form
         UiLayout.Choice(footer,Lang.T("使用引导","Setup guide"),openGuide);UiLayout.Choice(footer,Lang.T("完成","Done"),Close);
         var note=UiLayout.Text(Lang.T("检测会自动刷新。只有 Windows 确实要求重启时才显示待重启；由你选择重启时间。","Checks refresh automatically. Restart is shown only when required; you choose when."));shell.Controls.Add(note,0,1);
         Shown+=async(_,_)=>{await RefreshAsync();if(!IsDisposed)_timer.Start();};
-        _timer.Tick+=async(_,_)=>{if(Visible)await RefreshAsync();};
+        _timer.Tick+=async(_,_)=>{if(Visible&&TopLevelControl is not Form {WindowState:FormWindowState.Minimized})await RefreshAsync();};
         Disposed+=(_,_)=>_timer.Dispose();viewport.SizeChanged+=(_,_)=>UiLayout.FitText(_body);
         UiLayout.FitText(shell);
     }

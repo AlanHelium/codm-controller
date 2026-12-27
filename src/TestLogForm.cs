@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -28,7 +28,7 @@ public class TestLogForm : Form
         _hint = new Label
         {
             Text = Lang.T(
-                "自动记录手柄测试日志：推摇杆（各方向推满 2 秒）、按触摸板、切手柄——完成后点「复制全部」粘贴即可。",
+                "显示最近记录。复现问题后点「复制全部」，只在需要重新记录时点「清空」。",
                 "Auto-captures pad test logs: push each stick direction fully for 2s, press the touchpad, switch pads — then hit \"Copy All\"."),
             Location = new Point(Dpi.Px(20), Dpi.Px(14)), Size = new Size(Dpi.Px(600), Dpi.Px(30)),
             ForeColor = Assets.SubText, Font = Assets.Ui(9F),
@@ -72,18 +72,20 @@ public class TestLogForm : Form
         btnClear.Click += (_, _) => { _box.Clear(); TestLog.ResetFile(); };
         Controls.Add(btnClear);
 
-        TestLog.ResetFile(); // 每次打开从干净状态开始
+        TestLog.BeginView();
         _timer.Tick += (_, _) =>
         {
+            if(!Visible||TopLevelControl is Form {WindowState:FormWindowState.Minimized})return;
             string more = TestLog.Drain();
             if (more.Length > 0)
             {
+                if(_box.TextLength+more.Length>180000)_box.Text=_box.Text[^Math.Min(48000,_box.TextLength)..];
                 _box.AppendText(more);
                 _box.SelectionStart = _box.TextLength;
                 _box.ScrollToCaret();
             }
         };
-        _timer.Start();
+        _timer.Start();Disposed+=(_,_)=>_timer.Dispose();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

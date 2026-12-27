@@ -1,114 +1,29 @@
-# v3.5.18 简明使用说明
+﻿CODM 手柄转换器 3.6.5  ·  普通版
+Windows 10 / 11 x64
 
-## 安装
-关闭游戏与旧转换器，打开Setup，点击“立即安装”。安装位置可在“安装选项”中更改；覆盖升级保留设置，不必先卸载旧版。
-文件、共享驱动和隔离规则自动准备。安装不要求先插手柄做实机验证，启动转换时再自动验证实际输入。
+开始使用
+关闭旧转换器和游戏，双击安装包，点“立即安装”。已有普通安装版会显示“立即更新”或“重新安装”，不需要先卸载。新版会沿用旧普通版的安装路径和配置。请勿覆盖免安装版或其他版本的文件夹。
+首次使用先在游戏外测试手柄和键位，遵守游戏的外设规定。遇到外设限制提示请停止使用。
 
-## 修复
-安装目录内直接双击“修复工具.exe”，关闭游戏、接入手柄后点“开始修复”。无需再下载独立包；recovery和components目录是修复必需文件，请保留。
-工具检查程序文件、驱动、白名单、反向模式、实体隐藏和虚拟设备排除。修复前备份相关规则或损坏文件，保留手感、键位和音频。完整独立修复包仍可用于整个安装目录严重损坏的情况。
+修复
+从安装目录打开“修复工具.exe”，或在软件内打开“设备检测”中的修复入口。接上手柄后再检查，按提示点“开始修复”。请保留 components、recovery 和文件清单。安装目录损坏时可用同版完整安装包覆盖。
+安装和更新只登记当前程序所需的访问权限。主动修复可能调整共享驱动的反向名单、错误的豁免及设备隔离规则。检查记录会区分组件就绪和已通过手柄验证。
 
-## 卸载
-通过系统已安装应用，或安装目录“卸载程序.exe”，点击“卸载并清理”。默认清理程序、当前用户配置和两项共享驱动。其他手柄软件可能依赖共享驱动；需要保留时展开“卸载选项”取消相应项。
-清理后核对残留。无法删除、非本软件文件或Windows仍持有驱动时，不宣称完全清理。真实待释放状态可能需要手动重启，工具不会自动重启；重启后续办会继续复查。
-本机其他用户的个人目录不在卸载范围，用户自行放入目录的未知文件不会被盲删。
+卸载
+在 Windows 已安装的应用中找到转换器，或打开安装目录的“卸载程序.exe”。点“立即卸载”会移除程序与能确认归属的专用组件，保留个人配置和原有共享驱动。展开“卸载选项”可另外选择清理。
+安装或卸载遇到问题时，展开详细记录即可查看原因并保存。软件不会自动重启。
 
-## 详细信息
-安装、卸载和修复默认只显示当前阶段和结果。点“展开详细记录”查看完整步骤、错误原因和保留项，可保存记录。
-本次完成编译与交付包核对，未重新执行本机驱动安装卸载、GUI或客户故障验证。不能保证所有未知系统错误都自动修复。
-
-以下为历史说明和第三方声明：
-# 转换器 v3.5.18 · 输入方式可切换（游戏更新后按键失效时用）
-
-游戏更新后如果 U / J / F / H / Tab、映射键、组合键或长按不生效，打开设置 → 实验页最上面的“输入方式”卡，按 方式 1 → 2 → 3 → 4 逐个切换。
-每切一次回到游戏里试同一个键：哪一档能触发就停在哪一档。软件立即保存，下次启动沿用同一档。
-五种方式：
-方式 1 窗口消息 · 主窗口：默认，等同旧版直投。
-方式 2 窗口消息 · 渲染子窗口：游戏把画面放在单独子窗口时用。
-方式 3 系统模拟 · 扫描码：按真实键盘扫描码发送，兼容面更宽。
-方式 4 系统模拟 · 虚拟键：系统虚拟键通道，和方式 3 是两条不同的路。
-方式 5 双通道 · 消息 + 系统：前两类同时发。可能把一次按键识别成两次，只有其它方式全不行时才用。
-方式 2、3、4 只在游戏处于前台时发送，切出游戏不会误操作桌面。WASD 移动走独立通道，不受这里影响。
-切换方式时软件会自动松开已按住的键，不会在游戏里卡键。本版未改动手感、键位、音频配置。
-
-# 修复工具 v3.5.18 · 白名单与隔离修复
-
-正常关闭转换器、游戏和模拟器，接入要修复的实体手柄。完整解压Repair.zip，双击CODMControllerRepair.exe，点“开始修复”。components和recovery文件夹都要保留。
-
-新增：核对当前转换器EXE对应的NT设备路径白名单；关闭反向白名单；移除已知游戏、浏览器及共享dotnet宿主的错误豁免；排除在场虚拟设备及父节点的误隐藏；恢复上次中断的本工具隔离会话。
-修改前备份规则。短暂创建中性虚拟DS4并隐藏关联实体集合，使用未豁免的独立进程确认实体访问被拒绝、虚拟DS4实际报告可读，再从转换器本身的新进程确认仍能打开实体与虚拟接口。验证后恢复待机规则，不留下测试虚拟手柄。
-同一物理手柄的安全集合依据Container和父链关联；不按相同VID/PID盲目扩大，不隐藏键盘鼠标，不随意清空第三方规则。
-
-未连接手柄时，只能确认静态规则和组件，结果会注明实机验证待接入。安装新版同样会检查修复隔离规则；若尚未连接手柄，不会将其算作驱动安装失败。
-如果Windows仍持有旧输入句柄、驱动待释放、游戏/其他配置程序占用或硬件固件不兼容，可能无法当场完成；工具会保留具体失败步骤，不谎报成功。
-
-保留手感/键位/音频，不自动重启，不结束游戏。规则备份与访问验证报告在 %LocalAppData%/CODMControllerProbe/maintenance/isolation-*；每次修复结果和官方安装日志同样在maintenance。
-没有验证所有客户故障环境，不保证任何未知错误均可自动修复。
-
-# 修复工具 v3.5.18
-
-先正常退出转换器、游戏和模拟器。完整解压独立Repair.zip，双击CODMControllerRepair.exe，允许管理员授权。
-无需配置选项，打开自动检查，需要处理时点“开始修复”。不要只提取一个EXE；components和recovery目录都须保留。
-软件内可从“设备检测”或“工具与配置”的“一键检查与修复”进入。
-
-可处理：缺少驱动、部分安装不完整、实际接口不可用、Windows Installer暂时占用、部分安装源缓存缺失、已无真实待删除状态的旧卸载标记，以及已登记目录中的损坏/缺失程序文件。
-独立包带完整程序恢复文件；软件内入口能检查文件，但若恢复文件本身已丢失，仍需使用完整独立包。
-不覆盖较新程序，不自动清空手感/键位/音频设置，不结束游戏，不自动重启。
-程序文件覆盖前备份旧文件，正常组件复用。系统确有驱动待释放时，仍可能需要手动重启。
-
-诊断报告自动存放在 %LocalAppData%/CODMControllerProbe/maintenance，含每次修复结果及driver-logs官方安装日志。失败后可点“保存记录”提供诊断，通常无需截图。
-工具不能修复所有未知问题，也不更改系统防护策略或绕过Windows限制。账号/游戏限制、硬件固件问题、权限策略及尚未定位的软件缺陷需要单独排查。
-仅有截图不足以确定具体客户电脑的根因；需结合这次自动保存的官方安装退出码和日志确认。
-本版完成编译和打包，尚未在客户故障电脑验证。
-
-以下为历史使用说明：
-【v3.5.18 普通正式版】
-全部功能免费。保留通用输入转换、曲线、键位、音频、配置和连接修复功能。
-设置中的「工具与配置 → 一键检查与修复」或安装目录「修复连接.cmd」可打开修复工具。
-先检查再修复，正常组件不重装，不自动重启，保留用户手感、键位和音频配置。
-正常关闭旧版和游戏后安装即可，优先沿用已有安装位置和配置。
-软件未做Windows代码签名，请核对发布来源及SHA256。
-系统确实存在驱动待释放状态时可能需要手动重启；不强制为普通更新重新安装驱动。
-以下历史功能与第三方许可说明中，如有操作差异，以本段和当前界面为准。
-
-【v3.4.2：全部功能免费】
-已取消 Pro、激活码和付费门槛。语音、自定义TTS、震动及其他设置全部开放。
-右上角「支持作者」在主窗口内显示原始赞赏码；赞赏完全自愿，不影响任何功能。
-
-【安装版与免安装版】
-安装版：运行安装EXE，自选位置，按界面准备共享组件。
-免安装版：解压到独立文件夹，先运行「准备组件.cmd」，组件就绪后再启动
-CODMControllerProbe.exe；首次准备需要管理员权限，已有组件会复用。
-要清理免安装版，先退出游戏和转换器，再运行「清理卸载.cmd」。
-配套工具核验portable-files.json并在首次准备/清理时生成installation.json，
-记录当前解压位置及清理状态。不要只把EXE单独搬走或手动删除这些清单。
-免安装版不创建应用卸载登记或开始菜单快捷方式；待重启清理会登记本目录专用
-的一次性复查任务，清理完成后移除。失败时保留目录内清理入口。
-免安装版与安装版共用当前用户配置和两项系统驱动；删除配置/驱动会影响其他
-同样使用它们的副本，可在清理界面取消相应勾选，不会删除另一副本的程序目录。
-先完成清理再移动或删除解压目录；仅删除文件夹无法清除系统驱动和用户配置。
-
-CODM 手柄转换器 v3.4.2
-作者：Burrito　　使用前请先读完本文件
-============================================================
-
-【先看这五条】
-1. 本包适用于 Windows 10/11 x64。主程序自带 .NET 运行时，无需另装 .NET。
-2. 先退出游戏和旧转换器，再安装。使用时先启动转换、等成功后再打开游戏。
-3. 安装包括主程序、卸载程序、ViGEmBus 与 HidHide 两项官方手柄驱动。
-4. 本安装包和主程序尚未代码签名。出现安全软件提示时，先核验来源、SHA256
-   与扫描结果；不能只凭这份说明认定提示一定是误报。不要关闭系统防护。
-5. 卸载若显示“待重启”，表示清理尚未完全生效；请选择现在重启或稍后重启，
-   并完成重启后的复查。软件不会未经选择自动重启电脑。
+免安装版
+完整解压到独立文件夹。第一次使用运行“准备组件.cmd”，之后打开 CODMControllerProbe.exe。清理时运行“清理卸载.cmd”。各副本共用当前用户的配置和系统驱动。不要单独移动程序、清单或组件目录。
 
 一、安装了什么、放在哪里
 ------------------------------------------------------------
 安装位置可自行选择或输入。请使用独立子文件夹，不要直接选择磁盘根目录、
 桌面、文档文件夹或已有其他文件的目录。默认位置是当前用户：
-%LOCALAPPDATA%\Programs\Burrito\CODMControllerProbe
+%LOCALAPPDATA%\Programs\Burrito\CODMControllerStandard
 
 所选安装目录中包含：
-- CODMControllerProbe.exe：已验证的 v3.4.2 主程序。
+- CODMControllerProbe.exe：v3.6.5 主程序。
 - CODMControllerProbeUninstaller.exe：卸载与重启后复查程序。
 - 必看 README.TXT：本教学、注意事项和说明。
 - 赞赏码.png：作者提供的赞赏码原图，独立文件。
@@ -167,7 +82,7 @@ WASD 方向长按会发送重复消息，Shift 本身不自动重复。
 想回到原生摇杆移动时关闭 WASD，再测试 L3 奔跑设置。
 
 v3.4.1 输入修复已由用户使用 DS5 USB 实测：原生手感、跳跃/换弹交换和 WASD 外圈奔跑可用。
-v3.4.2 保留相同输入核心，并完成免费功能、设备隔离和恢复检查。
+本次沿用 3.6.3 的输入和手感设置。
 DS4、DSE 以及不同 Xbox 硬件仍需逐台验证；识别到型号不等于所有功能已实测通过。
 
 五、卸载与“是否清理干净”
@@ -175,34 +90,11 @@ DS4、DSE 以及不同 Xbox 硬件仍需逐台验证；识别到型号不等于�
 可从“设置→应用→已安装的应用→CODM 手柄转换器→卸载”启动，也可打开安装目录
 中的 CODMControllerProbeUninstaller.exe。请先正常退出游戏和转换器。
 
-卸载界面会让你看到并选择：
-- 移除 ViGEmBus / HidHide 共享驱动（默认选中）。这可能影响同样依赖它们的软件；
-  如需保留可取消，结果会明确列出保留项，不会显示“完全清理”。
-- 删除当前用户的手感、键位、授权、语音及维护记录（默认选中）。删除后无法恢复；
-  需要保留时先导出配置或取消这一项。
+默认保留原有共享驱动，自动移除本次安装能确认归属、没有发现共享迹象的专用组件。展开“卸载选项”可另选以下操作，两项默认关闭。
+- 同时移除原有共享驱动。其他手柄软件也可能需要这些驱动，确认不再使用后再选。检测到另一个安装版时，工具会保留共用配置和驱动。
+- 删除个人配置。删除无法撤销，先备份。若同时使用多个副本，请保留共享设置。
 
-卸载先恢复实体输入，再通过官方卸载器移除所选驱动，检查服务、过滤器注册、
-驱动文件、官方安装项与精确识别的驱动包，清理本安装清单里的文件、快捷方式
-和卸载入口。不会盲目整目录删除用户另放的文件，也不直接强删运行中的驱动文件。
-若官方卸载后留下旧版孤立组件，会先核对过滤器、设备与服务引用、精确服务路径
-及已知官方驱动文件 SHA256，再请求 Windows 正常停止服务；确认停止后才即时清理
-对应登记与文件。不能正常停止或文件由系统管理时，通过 Windows 登记重启清理，
-保留复查入口；重启前不宣称已经清完。文件不匹配或引用核对失败时保留并说明原因。
-停止的旧版 HidHide.sys 若受系统权限保护，会使用仅处理该固定文件的临时
-Windows Installer 维护项清理，随后移除维护项；失败会保留详细记录供继续清理。
-
-结果有三类：
-1. 已核验移除：所选项目通过检查；关闭卸载窗口后清理临时副本与本程序运行缓存。
-2. 按选择保留：例如共享驱动或个人配置保留，会列清具体项目。
-3. 尚未完成/待重启：如被占用、官方卸载失败或需要重启，会显示原因和剩余项目；
-   保留卸载器及恢复文件供继续操作。需要重启时提供“立即重启”和“稍后重启”。
-   重启后会尝试继续复查；若没有自动弹出，请从开始菜单继续卸载或运行剩余卸载器。
-   没有复查完成前，不应把“已安排删除”理解为“已完全清除”。
-
-卸载范围是本安装版本及选定的两项驱动，不会自动删除你在桌面或下载目录保存的
-其他旧版、压缩包、备份或第三方软件。Windows 自身安装历史、事件日志和系统维护
-缓存由 Windows 管理，本程序不会擦除系统历史以隐藏安装行为。
-需要留存详细记录时，在卸载结果页自行保存；否则临时操作记录随临时副本清理。
+工具仅删除已知文件。自己放入的文件会保留。若 Windows 仍需释放组件，请保存工作后手动重启，再查看清理结果。遇到占用时，先关闭相关程序再重试。详细原因可以在结果页中展开查看。
 
 六、安全软件提示与注意事项
 ------------------------------------------------------------
@@ -238,7 +130,7 @@ HidHide：https://docs.nefarius.at/projects/HidHide/
 ViGEmBus：https://docs.nefarius.at/projects/ViGEm/How-to-Install/
 SmartScreen：https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation
 
-程序版本：3.4.2　　本安装包制作日期：2026-10-13
+程序版本 3.6.5
 
 九、第三方驱动许可原文
 ------------------------------------------------------------
@@ -1800,4 +1692,107 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+ViGEmClient-1.21.233
+MIT License
+
+Copyright (c) 2018 Benjamin Höglinger-Stelzer
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+nefcon-1.2.0
+MIT License
+
+Copyright (c) 2018-2021 Nefarius Software Solutions e.U.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+nefcon-1.6.0
+MIT License
+
+Copyright (c) 2018-2021 Nefarius Software Solutions e.U.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+vicius-1.0.546
+BSD 3-Clause License
+
+Copyright (c) 2023, Benjamin Höglinger-Stelzer
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 

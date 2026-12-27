@@ -46,12 +46,12 @@ public static class SonyHidPad
         new[] { "05C4", "09CC", "0CE6", "0E5A", "0DF2" }.Any(pid => d.Id.Contains("PID_" + pid, StringComparison.OrdinalIgnoreCase));
     public static List<string> FindPaths() => DeviceCatalog.Enumerate().Where(Supported).Select(d => d.Path).ToList();
 
-    public static bool Open()
+    public static bool Open(IEnumerable<ControllerDevice>? known=null)
     {
         lock (Lifecycle)
         {
             Close(); ResetDiagLog();
-            var candidates = DeviceCatalog.Enumerate().Where(Supported).ToList();
+            var candidates = (known??DeviceCatalog.Enumerate()).Where(Supported).ToList();
             LastProbeInfo = $"Sony HID 游戏集合：{candidates.Count}";
             foreach (var device in candidates)
             {
@@ -119,6 +119,7 @@ public static class SonyHidPad
         catch (Exception ex) { CrashLog.Write("Sony 输入读取失败：" + ex); }
         finally {
             lock (Gate) { if (_session == s) _session = null; }
+            s.FirstFrame.Set(); // Wake Open immediately on unplug or EOF.
             s.Stream.Dispose(); s.Cancel.Dispose();
         }
     }

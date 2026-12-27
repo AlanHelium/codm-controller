@@ -18,6 +18,11 @@ public sealed class ChangelogForm : Form
     // 条目顺序 = 时间倒序（最新在前）。新增版本时在数组最前面插入一条。
     private static readonly Entry[] Entries =
     {
+        new("v3.6.4","安装与维护","安装、覆盖更新和卸载只保留一个主要操作。详细记录按需展开，卸载默认保留个人配置和共享驱动。","更新前校验文件，替换失败可回退。不同版本分别管理安装位置，减少重复安装和误删。","v3.6.4","Setup and maintenance","One primary action for install, update or uninstall. Expand details as needed. Settings and shared drivers are kept by default.","Verify files before updating, roll back failed replacements and keep editions in separate locations."),
+        new("v3.6.3","手柄连接与页面切换","沿用 3.5.18 的手柄读取、启停和连接检查方式。切换页面时，文字、卡片和按钮统一过渡。","减少文字残影和局部闪烁。","v3.6.3","Controllers and navigation","Use the original 3.5.18 controller reader, start and stop logic, and connection checks. Text and controls transition together.","Reduce flicker and partial repaints."),
+        new("v3.6.2","手柄连接测试版","恢复 3.5.18 的输入轮询、设备连接检查和手柄读取方式。保留页面动画、设置备份和安装修复功能。","用于对照测试连接和输入表现。","v3.6.2","Controller compatibility test","Restore the 3.5.18 polling, controller discovery and read behavior. Keep transitions, settings backups and maintenance tools.","Compare local controller behavior across versions."),
+        new("v3.6.1","切换更顺畅","功能页支持淡入淡出，工具与配置中可关闭。驱动安装后清理本次新增的已知桌面快捷方式。","减少反复加载和桌面干扰。","v3.6.1","Smoother navigation","Optional page transitions and scoped driver shortcut cleanup.","Reduce redraws and desktop clutter."),
+        new("v3.6.0","稳定性与故障恢复","修正手柄状态、按键测试、映射录入和开镜曲线。写入配置时保留上一份有效备份。","保留熟悉的操作布局，降低重装和配置丢失的风险。","v3.6.0","Stability and recovery","Controller status, input tests, key mapping, ADS calibration and settings backup.","Retain familiar controls and improve recovery."),
         new("v3.5.18", "输入方式可切换 · 游戏更新后按键失效时用",
             "新增五种键盘注入方式：窗口消息直投主窗口、窗口消息投渲染子窗口、系统模拟扫描码、系统模拟虚拟键、双通道同时发。设置页实验区最上方可随时切换，切完立即生效并保存，下次启动沿用；切换时自动释放已按住的键，避免游戏里卡键。系统模拟只在游戏处于前台时发送，不会误操作桌面。WASD 移动走独立通道，不受影响。",
             "游戏更新后旧的按键通道可能失效，由使用者实测挑选可用通道，比统一猜测更可靠。",

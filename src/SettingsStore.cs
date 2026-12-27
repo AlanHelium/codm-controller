@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 
@@ -198,6 +198,7 @@ public class AppSettings
 
     /// <summary>界面语言：0=中文（默认） 1=English。</summary>
     public int Language { get; set; }
+    public bool PageMotion {get;set;}=true;
 
     /// <summary>
     /// 按键映射区：手柄按键（含 Home/Logo 等全部按钮位 + LT/RT 扳机）→ 键盘任意键。
@@ -447,14 +448,7 @@ public class AppSettings
             if (p.Right.Points.Count < 2) p.Right = CurveData.Of(1f, 0.9f, LinePoints(0.24f));
             if (p.RightAds.Points.Count < 2) p.RightAds = CurveData.Of(1f, 0.9f, LinePoints(0.25f));
         }
-        // 动态封装形状迁移：旧版为幂函数（中段≈0.51），新版为 S 形转火曲线（中段≈0.58）。
-        // 检测中段点 <0.55 即旧形状 → 重建为 S 形，让老配置自动拿到新动态手感。
-        var dyn = s.Packs.Find(p => p.Key == "dyn");
-        if (dyn != null && dyn.Right.Points.Count == 5 && dyn.Right.Points[2][1] < 0.55f)
-        {
-            dyn.Right = CurveData.Of(1f, 0.9f, StylePointsS(0.22f));
-            dyn.RightAds = CurveData.Of(1f, 0.9f, StylePointsS(0.25f));
-        }
+        // An edited curve is user data. Its midpoint does not identify a legacy preset.
     }
 }
 
@@ -521,28 +515,64 @@ public static class SettingsStore
 
     private static readonly JsonSerializerOptions Opts = new() { WriteIndented = true };
 
-    public static AppSettings Load()
+    public static bool LastSaveFailed {get;private set;}
+    public static bool Recovered {get;private set;}
+    private static readonly object SaveGate=new();
+    public static AppSettings Load()=>ReadFromDisk(Path_);
+    private static AppSettings? Decode(string json)
     {
-        try
-        {
-            if (File.Exists(Path_))
-            {
-                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Path_));
-                if (s != null) return s;
-            }
-        }
-        catch { /* 配置文件损坏时回退出厂默认 */ }
-        return AppSettings.CreateDefault(); // 无配置/损坏 → 免费版出厂默认
+        using var doc=JsonDocument.Parse(json);
+        var obj=doc.RootElement;
+        if(obj.ValueKind!=JsonValueKind.Object||!(obj.TryGetProperty("Packs",out _)||obj.TryGetProperty("MapJump",out _)||obj.TryGetProperty("FreeSensLevel",out _)))return null;
+        var data=JsonSerializer.Deserialize<AppSettings>(json,Opts);
+        return data!=null&&Valid(data)?data:null;
     }
-
-    public static void Save(AppSettings s)
+    private static bool Valid(AppSettings s)
     {
-        try
-        {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path_)!);
-            File.WriteAllText(Path_, JsonSerializer.Serialize(s, Opts));
+        if(s.Packs==null||s.PadKeyMap==null||s.AudioTriggerButtons==null||s.KeyboardChords==null)return false;
+        if(s.Packs.Count==0)return true;
+        if(s.Packs.Any(p=>p==null||string.IsNullOrWhiteSpace(p.Key)))return false;
+        if(s.Packs.Count==3&&!s.Packs.Select(p=>p.Key).ToHashSet().SetEquals(new[]{"dyn","lin","std"}))return false;
+        return s.Packs.All(p=>p!=null&&new[]{p.Left,p.Right,p.RightAds}.All(c=>c?.Points!=null&&c.Points.All(pt=>pt is {Length:>=2}&&float.IsFinite(pt[0])&&float.IsFinite(pt[1])&&pt[0]>=0&&pt[0]<=1&&pt[1]>=0&&pt[1]<=1)&&c.Points.Zip(c.Points.Skip(1),(a,b)=>b[0]-a[0]>=.0001f).All(ok=>ok)));
+    }
+    internal static AppSettings ReadFromDisk(string path)
+    {
+        lock(SaveGate){
+            Recovered=false;
+            foreach(string file in new[]{path,path+".bak"}){
+                if(!File.Exists(file))continue;
+                try{
+                    var s=Decode(File.ReadAllText(file));
+                    if(s!=null){Recovered=file!=path;return s;}
+                }catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException or NotSupportedException){}
+            }
+            return AppSettings.CreateDefault();
         }
-        catch { /* 保存失败不影响运行（下次启动回退默认） */ }
+    }
+    public static void Save(AppSettings s)=>WriteToDisk(Path_,s);
+    internal static void WriteToDisk(string path,AppSettings s)
+    {
+        lock(SaveGate){
+            var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                if(!Valid(s))throw new InvalidDataException();
+                string json=JsonSerializer.Serialize(s,Opts);
+                bool valid=false;
+                if(File.Exists(path)){
+                    var previous=File.ReadAllText(path);
+                    if(previous==json){LastSaveFailed=false;return;}
+                    try{valid=Decode(previous)!=null;}catch(JsonException){}
+                }
+                using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    f.Write(System.Text.Encoding.UTF8.GetBytes(json));f.Flush(true);
+                }
+                if(File.Exists(path))File.Replace(temp,path,valid?path+".bak":path+".damaged",true);
+                else File.Move(temp,path);
+                LastSaveFailed=false;
+            }catch{LastSaveFailed=true;}
+            finally{try{if(File.Exists(temp))File.Delete(temp);}catch{}}
+        }
     }
 
     /// <summary>导出配置到用户选择的文件（手感分享 / 备份）。</summary>
@@ -563,8 +593,8 @@ public static class SettingsStore
         try
         {
             if (!File.Exists(file)) return null;
-            var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file));
-            if (s == null) return null;
+            var s = Decode(File.ReadAllText(file));
+            if (s == null || !Valid(s)) return null;
             s.VersionLevel = s.VersionLevel >= 2 ? 2 : 0; // 两档制：0=免费版（全调节开放） 2=Pro 版（+语音/震动）；旧"高级版(1)"并入免费
             s.FreeSensLevel = Math.Clamp(s.FreeSensLevel, 0, 19);
             s.AdsMultiplier = Math.Clamp(s.AdsMultiplier is 0 ? 0.9f : s.AdsMultiplier, 0.5f, 1.5f);

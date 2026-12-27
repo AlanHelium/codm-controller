@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Diagnostics;
+using System.Text.Json.Serialization;
 
 namespace CODMControllerProbe;
 
@@ -25,13 +27,10 @@ public static class HidHideManager
     private const uint FN_GET_WHITELIST_INVERSE = 2054, FN_SET_WHITELIST_INVERSE = 2055;
     private const uint FN_ADD_SESSION_BLACKLIST = 2056, FN_CLR_SESSION_BLACKLIST = 2057;
 
-    // 启动前快照（HideDevices 前调用），Restore 时恢复
-    private static bool _savedActive;
-    private static bool _savedInverse;
-    private static List<string> _savedBlacklist = new();
-    private static List<string> _savedWhitelist = new();
+    // A session is not considered installed until a durable journal exists.
     private static bool _saved;
     private static readonly object Gate = new();
+    private const string RecoveryLock = @"Global\CODMControllerProbe_HidHideJournal";
     private static string SnapshotPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "CODMControllerProbe", "hidhide-session.json");
@@ -39,14 +38,15 @@ public static class HidHideManager
     private sealed class PersistedSnapshot
     {
         public PersistedSnapshot() { }
-        public int OwnerPid { get; set; }
-        public long OwnerStartTicks { get; set; }
-        public List<string> AppliedBlacklist { get; set; } = new();
-        public List<string> AppliedWhitelist { get; set; } = new();
-        public bool Active { get; set; }
-        public bool Inverse { get; set; }
-        public List<string> Blacklist { get; set; } = new();
-        public List<string> Whitelist { get; set; } = new();
+        [JsonRequired] public int OwnerPid { get; set; }
+        [JsonRequired] public long OwnerStartTicks { get; set; }
+        [JsonRequired] public List<string> AppliedBlacklist { get; set; } = new();
+        [JsonRequired] public List<string> AppliedWhitelist { get; set; } = new();
+        [JsonRequired] public bool Active { get; set; }
+        [JsonRequired] public bool Inverse { get; set; }
+        [JsonRequired] public List<string> Blacklist { get; set; } = new();
+        [JsonRequired] public List<string> Whitelist { get; set; } = new();
+        public bool PreserveActive { get; set; }
     }
 
     public sealed class SnapshotResult
@@ -111,201 +111,217 @@ public static class HidHideManager
         return target.ToString().Split('\0')[0]+path[2..];
     }
 
-    public static int HideDevices(IEnumerable<string> deviceIds)
+    // The watchdog and the next process may both see the same orphan. Hold
+    // this mutex for the entire read / reconcile / verify / delete operation.
+    // Never wait for the owner process while holding the journal lock.
+    private static T Exclusive<T>(Func<T> action, T failure)
     {
-        lock (Gate) return HideDevicesCore(deviceIds);
+        lock(Gate)
+        {
+            try
+            {
+                using var mutex = new Mutex(false,RecoveryLock);
+                bool held;
+                try { held=mutex.WaitOne(1800); }
+                catch(AbandonedMutexException) { held=true; }
+                if(!held){LastError="其他进程正在恢复手柄，请稍后重试";return failure;}
+                try { return action(); }
+                finally { mutex.ReleaseMutex(); }
+            }
+            catch(Exception e)
+            {
+                LastError="无法安全处理手柄恢复记录，请稍后重试。"+e.Message;
+                return failure;
+            }
+        }
     }
+    private static readonly long ThisStart=StartTicks();
+    private static long StartTicks()
+    {
+        using var owner=Process.GetCurrentProcess();
+        return owner.StartTime.ToUniversalTime().Ticks;
+    }
+    private static bool Owns(PersistedSnapshot j)=>j.OwnerPid==Environment.ProcessId&&j.OwnerStartTicks==ThisStart;
+    private static bool OtherOwnerAlive(PersistedSnapshot j)
+    {
+        if(Owns(j))return false;
+        try
+        {
+            using var owner=Process.GetProcessById(j.OwnerPid);
+            return !owner.HasExited&&owner.StartTime.ToUniversalTime().Ticks==j.OwnerStartTicks;
+        }
+        catch(ArgumentException) { return false; } // PID no longer present.
+        // Access-denied and process-query errors do not prove the owner died.
+    }
+    public static int HideDevices(IEnumerable<string> deviceIds)
+        => Exclusive(()=>HideDevicesCore(deviceIds),0);
 
     private static int HideDevicesCore(IEnumerable<string> deviceIds)
     {
         var ids=deviceIds.Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         LastError="";
         if(ids.Count==0) { LastError="输入已连接，但没有找到对应的可隐藏实体设备节点"; return 0; }
-        string self;
-        try
+        var path=Environment.ProcessPath??throw new IOException("无法读取程序路径");
+        if(Path.GetFileName(path).Equals("dotnet.exe",StringComparison.OrdinalIgnoreCase)) throw new IOException("请使用发布版 EXE 启动转换，不能将共享 dotnet 宿主加入白名单");
+        var self=ToDriverImagePath(path);
+        var journal=ReadJournal();
+        if((journal!=null&&(!_saved||!Owns(journal))) || (journal==null&&_saved))
+        { LastError="上次会话尚待恢复";return 0; }
+
+        var virtualIds=DeviceCatalog.Enumerate().Where(d=>d.Virtual).Select(d=>d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var snap=TakeSnapshot();
+        if(!snap.Success){LastError=snap.Error;return 0;}
+        if(snap.Inverse){LastError="HidHide 开启了反向白名单，请在配置客户端关闭该模式";return 0;}
+        if(journal==null)
         {
-            var path=Environment.ProcessPath??throw new IOException("无法读取程序路径");
-            if(Path.GetFileName(path).Equals("dotnet.exe",StringComparison.OrdinalIgnoreCase)) throw new IOException("请使用发布版 EXE 启动转换，不能将共享 dotnet 宿主加入白名单");
-            self=ToDriverImagePath(path);
-        }
-        catch(Exception ex) { LastError=ex.Message; return 0; }
-        if(!_saved)
-        {
-            if(File.Exists(SnapshotPath)) { LastError="上次会话尚待恢复"; return 0; }
-            var snap=TakeSnapshot();
-            if(!snap.Success) { LastError=snap.Error; return 0; }
-            if(snap.Inverse) {LastError="HidHide 开启了反向白名单，请在配置客户端关闭该模式";return 0;}
-            if(!TrySaveSnapshot(snap)) {LastError="无法保存恢复快照，设备配置未修改";return 0;}
-            _savedActive=snap.Active; _savedInverse=snap.Inverse; _savedBlacklist=snap.Blacklist; _savedWhitelist=snap.Whitelist; _saved=true;
+            journal=new PersistedSnapshot {
+                OwnerPid=Environment.ProcessId, OwnerStartTicks=ThisStart,
+                Active=snap.Active, Inverse=snap.Inverse,
+                Blacklist=snap.Blacklist, Whitelist=snap.Whitelist
+            };
             SessionIds.Clear();
         }
+        else
+        {
+            // Rebase on live rules, not an obsolete startup snapshot. Concurrent
+            // additions must survive both replug and subsequent restoration.
+            journal.PreserveActive|=HasOtherDevices(snap,journal);
+            journal.Blacklist=MergeRestore(snap.Blacklist,journal.Blacklist,journal.AppliedBlacklist);
+            journal.Whitelist=MergeRestore(snap.Whitelist,journal.Whitelist,journal.AppliedWhitelist);
+        }
+        var nextIds=SessionIds.Union(ids,StringComparer.OrdinalIgnoreCase).ToList();
+        var white=journal.Whitelist.Append(self).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var black=journal.Blacklist.Where(id=>!virtualIds.Contains(id)).Concat(nextIds).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        journal.AppliedBlacklist=black;
+        journal.AppliedWhitelist=white;
+        // Save exactly one complete intended edit before the first driver write.
+        WriteJournal(journal,_saved);
+        _saved=true;
         SessionIds.UnionWith(ids);
-        var white=new List<string>(_savedWhitelist);
-        if(!white.Contains(self,StringComparer.OrdinalIgnoreCase)) white.Add(self);
-        var virtualIds=DeviceCatalog.Enumerate().Where(d=>d.Virtual).Select(d=>d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var black=_savedBlacklist.Where(id=>!virtualIds.Contains(id)).Concat(SessionIds).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         int Fail(string error)
         {
-            bool restored=Restore(); LastError=error+(restored?"；已恢复原配置":"；恢复失败："+LastError); return 0;
+            bool restored=RestoreCore();
+            LastError=error+(restored?"；已恢复原配置":"；恢复失败："+LastError);
+            return 0;
         }
-        if (!TryLoadSnapshot(out var journal) || journal == null) return Fail("无法读取恢复记录");
-        journal.AppliedBlacklist = black;
-        journal.AppliedWhitelist = white;
-        if (!WriteJournal(journal)) return Fail("无法更新恢复记录，未修改驱动配置");
-        if(!SetWhitelist(white)) return Fail("写入转换器白名单失败");
-        if(!SetBlacklist(black)) return Fail("写入实体设备隐藏名单失败");
-        if(!SetActive(true)) return Fail("启用设备隐藏失败");
-        var check=TakeSnapshot();
-        if(!check.Success || !check.Active || check.Inverse || !check.Whitelist.Contains(self,StringComparer.OrdinalIgnoreCase) || SessionIds.Any(id=>!check.Blacklist.Contains(id,StringComparer.OrdinalIgnoreCase)))
-            return Fail("隐藏规则写入后读回校验失败");
-        return ids.Count;
+        try
+        {
+            if(!SameItems(snap.Whitelist,white)&&!SetWhitelist(white))return Fail("写入转换器白名单失败");
+            if(!SameItems(snap.Blacklist,black)&&!SetBlacklist(black))return Fail("写入实体设备隐藏名单失败");
+            if(!snap.Active&&!SetActive(true))return Fail("启用设备隐藏失败");
+            var check=TakeSnapshot();
+            if(!check.Success||!check.Active||check.Inverse||!check.Whitelist.Contains(self,StringComparer.OrdinalIgnoreCase)||
+               SessionIds.Any(id=>!check.Blacklist.Contains(id,StringComparer.OrdinalIgnoreCase)))
+                return Fail("隐藏规则写入后读回校验失败");
+            return ids.Count;
+        }
+        catch(Exception e){ return Fail(e.Message); }
     }
 
-    /// <summary>恢复隐藏前状态（黑名单/白名单/active）。</summary>
-    public static bool Restore()
+    private static bool HasOtherDevices(SnapshotResult state,PersistedSnapshot j)
+        =>state.Blacklist.Except(j.AppliedBlacklist,StringComparer.OrdinalIgnoreCase)
+            .Except(j.Blacklist,StringComparer.OrdinalIgnoreCase).Any();
+
+    public static bool Restore()=>Exclusive(()=>RestoreCore(),false);
+
+    private static bool RestoreCore(int? expectedPid=null,long expectedTicks=0)
     {
-        lock (Gate) return RestoreCore();
-    }
-
-    private static bool RestoreCore()
-    {
-        if (!_saved)
+        var journal=ReadJournal();
+        if(journal==null)
         {
-            if (!File.Exists(SnapshotPath)) { LastError = ""; return true; }
-            if (!TryLoadSnapshot(out var diskSnapshot) || diskSnapshot == null)
-            {
-                LastError = "读取 HidHide 恢复快照失败";
-                return false;
-            }
-            _savedActive = diskSnapshot.Active;
-            _savedInverse = diskSnapshot.Inverse;
-            _savedBlacklist = diskSnapshot.Blacklist;
-            _savedWhitelist = diskSnapshot.Whitelist;
-            _saved = true;
+            if(_saved) {LastError="找不到当前手柄会话的恢复记录，无法确认原始设置";return false;}
+            LastError="";return true;
         }
-
-        var current = TakeSnapshot();
-        if (!current.Success || !TryLoadSnapshot(out var journal) || journal == null)
+        if(expectedPid.HasValue&&(journal.OwnerPid!=expectedPid||journal.OwnerStartTicks!=expectedTicks))
+            return true; // Late watchdog from a previous process must not touch a new session.
+        if(OtherOwnerAlive(journal))
         {
-            LastError = "读取恢复记录或当前驱动配置失败；快照已保留";
+            LastError="另一实例仍在使用手柄，未更改其配置";
             return false;
         }
-        var targetBlack = MergeRestore(current.Blacklist, _savedBlacklist, journal.AppliedBlacklist);
-        var targetWhite = MergeRestore(current.Whitelist, _savedWhitelist, journal.AppliedWhitelist);
-        bool foreignAdded = current.Blacklist.Except(journal.AppliedBlacklist, StringComparer.OrdinalIgnoreCase).Any();
-        bool targetActive = foreignAdded ? current.Active : _savedActive;
-        bool targetInverse = current.Inverse;
-        bool blackOk = SetBlacklist(targetBlack);
-        bool whiteOk = SetWhitelist(targetWhite);
-        bool inverseOk = true;
-        bool activeOk = SetActive(targetActive);
-        if (!blackOk || !whiteOk || !inverseOk || !activeOk)
+        var current=TakeSnapshot();
+        if(!current.Success){LastError=current.Error+"；恢复记录已保留";return false;}
+        var targetBlack=MergeRestore(current.Blacklist,journal.Blacklist,journal.AppliedBlacklist);
+        var targetWhite=MergeRestore(current.Whitelist,journal.Whitelist,journal.AppliedWhitelist);
+        // Do not turn a now-inactive driver back on or discard another program's mode change.
+        bool keepActive=journal.PreserveActive||HasOtherDevices(current,journal)||current.Inverse!=journal.Inverse;
+        bool targetActive=current.Active&&(keepActive||journal.Active);
+        // Preserve our access if restoring the device list failed. Do not
+        // deactivate a shared driver until both lists were restored.
+        if((!SameItems(current.Blacklist,targetBlack)&&!SetBlacklist(targetBlack))||
+           (!SameItems(current.Whitelist,targetWhite)&&!SetWhitelist(targetWhite))||
+           (current.Active!=targetActive&&!SetActive(targetActive)))
         {
-            LastError = "恢复 HidHide 原设置失败；恢复快照已保留";
+            LastError="恢复 HidHide 原设置失败；恢复快照已保留";
             return false;
         }
-
-        var verify = TakeSnapshot();
-        if (!verify.Success || verify.Active != targetActive || verify.Inverse != targetInverse ||
-            !SameItems(verify.Blacklist, targetBlack) || !SameItems(verify.Whitelist, targetWhite))
+        var verify=TakeSnapshot();
+        if(!verify.Success||verify.Active!=targetActive||verify.Inverse!=current.Inverse||
+           !SameItems(verify.Blacklist,targetBlack)||!SameItems(verify.Whitelist,targetWhite))
         {
-            LastError = "HidHide 原设置校验不一致；恢复快照已保留";
+            LastError="HidHide 原设置校验不一致；恢复快照已保留";
             return false;
         }
-
-        try { if (File.Exists(SnapshotPath)) File.Delete(SnapshotPath); }
-        catch
-        {
-            LastError = "HidHide 已恢复，但无法删除恢复快照；下次启动会再次校验";
-            return false;
-        }
-
-        _saved = false;
+        try{File.Delete(SnapshotPath);}
+        catch{LastError="HidHide 已恢复，但无法删除恢复快照；下次启动会再次校验";return false;}
+        _saved=false;
         SessionIds.Clear();
-        _savedBlacklist = new();
-        _savedWhitelist = new();
-        LastError = "";
+        LastError="";
         return true;
     }
 
-    /// <summary>启动新会话前恢复上次崩溃留下的本工具快照，不触碰没有快照的用户配置。</summary>
     public static bool RecoverPreviousSession(out bool recovered, out string error)
     {
-        recovered = File.Exists(SnapshotPath);
-        if (!recovered) { error = ""; return true; }
-        bool ok = Restore();
-        error = ok ? "" : LastError;
+        bool existed=false;
+        bool ok=Exclusive(()=>{
+            existed=File.Exists(SnapshotPath);
+            return RestoreCore();
+        },false);
+        recovered=ok&&existed;
+        error=ok?"":LastError;
         return ok;
     }
 
-    private static bool TrySaveSnapshot(SnapshotResult snapshot)
+    private static PersistedSnapshot? ReadJournal()
     {
-        string? dir = Path.GetDirectoryName(SnapshotPath);
-        if (string.IsNullOrEmpty(dir)) return false;
-        string temp = SnapshotPath + ".tmp";
         try
         {
-            Directory.CreateDirectory(dir);
-            var data = new PersistedSnapshot
+            using var file=new FileStream(SnapshotPath,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(file.Length==0||file.Length>4*1024*1024)throw new IOException("手柄恢复记录长度异常");
+            var data=JsonSerializer.Deserialize<PersistedSnapshot>(file);
+            static bool Valid(List<string>? values)=>values!=null&&values.All(x=>!string.IsNullOrWhiteSpace(x)&&!x.Contains('\0'));
+            if(data==null||data.OwnerPid<=0||data.OwnerStartTicks<=0||
+               !Valid(data.Blacklist)||!Valid(data.Whitelist)||!Valid(data.AppliedBlacklist)||!Valid(data.AppliedWhitelist))
+                throw new IOException("手柄恢复记录不完整，已保留原文件");
+            return data;
+        }
+        catch(FileNotFoundException){return null;}
+        catch(DirectoryNotFoundException){return null;}
+        catch(JsonException e){throw new IOException("手柄恢复记录损坏，已保留原文件",e);}
+    }
+    private static void WriteJournal(PersistedSnapshot data,bool replacing)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SnapshotPath)!);
+        var temp=SnapshotPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
-                OwnerPid = Environment.ProcessId,
-                OwnerStartTicks = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks,
-                AppliedBlacklist = snapshot.Blacklist,
-                AppliedWhitelist = snapshot.Whitelist,
-                Active = snapshot.Active,
-                Inverse = snapshot.Inverse,
-                Blacklist = snapshot.Blacklist,
-                Whitelist = snapshot.Whitelist,
-            };
-            File.WriteAllText(temp, JsonSerializer.Serialize(data));
-            File.Move(temp, SnapshotPath, overwrite: true);
-            return true;
+                JsonSerializer.Serialize(file,data);
+                file.Flush(flushToDisk:true);
+            }
+            File.Move(temp,SnapshotPath,replacing);
         }
-        catch
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
-            return false;
-        }
+        finally{try{File.Delete(temp);}catch{}}
     }
 
-    private static bool TryLoadSnapshot(out PersistedSnapshot? snapshot)
-    {
-        snapshot = null;
-        try
-        {
-            if (!File.Exists(SnapshotPath)) return false;
-            snapshot = JsonSerializer.Deserialize<PersistedSnapshot>(File.ReadAllText(SnapshotPath));
-            return snapshot != null && snapshot.Blacklist != null && snapshot.Whitelist != null;
-        }
-        catch { return false; }
-    }
-
-    public static bool RecoverOwner(int pid, long startTicks)
-    {
-        lock (Gate)
-        {
-            if (!TryLoadSnapshot(out var journal) || journal == null ||
-                journal.OwnerPid != pid || journal.OwnerStartTicks != startTicks) return true;
-            return RestoreCore();
-        }
-    }
+    public static bool RecoverOwner(int pid,long startTicks)
+        => Exclusive(()=>RestoreCore(pid,startTicks),false);
 
     public static List<string> MergeRestore(List<string> current, List<string> original, List<string> applied)
         => current.Except(applied.Except(original, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)
             .Concat(original.Except(applied, StringComparer.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-
-    private static bool WriteJournal(PersistedSnapshot data)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(SnapshotPath)!);
-            File.WriteAllText(SnapshotPath + ".tmp", JsonSerializer.Serialize(data));
-            File.Move(SnapshotPath + ".tmp", SnapshotPath, true);
-            return true;
-        }
-        catch { return false; }
-    }
 
     private static bool SameItems(List<string> a, List<string> b)
         => a.Count == b.Count && a.All(x => b.Contains(x, StringComparer.OrdinalIgnoreCase));

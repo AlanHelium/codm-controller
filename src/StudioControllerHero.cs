@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
 namespace CODMControllerProbe;
@@ -7,7 +7,7 @@ internal sealed class StudioControllerHero : Control
 {
     private readonly Dictionary<string,Image> _images=new();
     private static readonly Bitmap GlowTexture=CreateGlowTexture();
-    private readonly System.Windows.Forms.Timer _animation=new(){Interval=33};
+    private readonly System.Windows.Forms.Timer _animation=new(){Interval=16};
     private string _model="xbox-generic",_previous="";
     private float _brightness,_from,_target;
     private long _transitionTick=Environment.TickCount64,_modelTick;

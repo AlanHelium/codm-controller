@@ -1,4 +1,4 @@
-namespace CODMControllerProbe;
+﻿namespace CODMControllerProbe;
 
 // Each setting owns a row. Text, values and sliders never share absolute coordinates.
 internal static class UiLayout
@@ -157,8 +157,7 @@ internal sealed class UiStack : Panel
     public void FinishConstruction()
     {
         if(_building){_building=false;ResumeLayout(false);}
-        PerformLayout();
-        if(Dock!=DockStyle.Fill)Height=GetPreferredSize(new Size(Math.Max(1,Width),0)).Height;
+        // OnLayout already computes preferred height while arranging each row.
         PerformLayout();
     }
     private int RowHeight(Control child,int width)
@@ -207,7 +206,7 @@ internal sealed class UiStack : Panel
     }
     protected override void OnSizeChanged(EventArgs e)
     {
-        base.OnSizeChanged(e);PerformLayout();
+        base.OnSizeChanged(e);
     }
     protected override void OnPaintBackground(PaintEventArgs e)
     {

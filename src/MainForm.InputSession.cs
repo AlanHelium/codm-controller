@@ -8,7 +8,16 @@ public partial class MainForm
     private volatile bool _physicalSessionPreparing;
     private volatile bool _physicalXInputCandidate;
     private long _nextSourceProbe;
-    private bool _startingConversion,_closingInputSession,_watchdogStarted,_isolationApplied;
+    private bool _startingConversion,_isolationApplied;
+    private volatile bool _closingInputSession;
+    private int _inputSessionGeneration;
+    private volatile ControllerDevice[] _verifiedSources=Array.Empty<ControllerDevice>();
+    private void PublishVerifiedSources(ControllerDevice[] devices)
+    {
+        _verifiedSources=devices;
+        _physicalXInputCandidate=ControllerVisuals.HasPhysicalXInputCandidate(devices) &&
+            !devices.Any(d=>d.Virtual && (d.Xbox || d.Id.Contains("&IG_",StringComparison.OrdinalIgnoreCase)));
+    }
     private string _conversionError="";
     private long _nextIsolationRetry;
     private bool PreparePhysicalInputSession(ControllerDevice[]? discovered=null)
@@ -28,54 +37,92 @@ public partial class MainForm
                 if(!components.Ready)throw new IOException(components.Message);
                 if(!_isolationApplied&&!HidHideManager.RecoverPreviousSession(out _,out string recoveryError))throw new IOException(recoveryError);
                 var devices=discovered??DeviceCatalog.Enumerate().ToArray();
-                _physicalXInputCandidate=ControllerVisuals.HasPhysicalXInputCandidate(devices);
+
                 var candidates=DeviceCatalog.HideCandidates(devices);
                 if(candidates.Count>0)
                 {
+                    IsolationProbe.StartWatchdog();
+                    changed=true;
                     if(HidHideManager.HideDevices(candidates)==0)throw new IOException(HidHideManager.LastError);
-                    changed=true;_isolationApplied=true;
+                    _isolationApplied=true;
                     var check=IsolationProbe.Verify(candidates,requireVirtual:false);
                     if(!check.Verified)throw new IOException(check.Message);
                     _isolatedPhysicalIds.UnionWith(candidates);
-                    if(!_watchdogStarted){IsolationProbe.StartWatchdog();_watchdogStarted=true;}
                 }
                 if(_closingInputSession){HidHideManager.Restore();return false;}
+                PublishVerifiedSources(devices);
                 _conversionError="";_physicalSessionReady=true;
                 TestLog.Add("启动检查完成：物理设备已隔离或等待接入；输入循环不执行驱动配置调用");
                 return true;
             }
             catch(Exception ex)
             {
-                if(changed){HidHideManager.Restore();_isolatedPhysicalIds.Clear();_isolationApplied=false;}_conversionError=ex.Message;
+                _conversionError=ex.Message;
+                if(changed)
+                {
+                    _isolatedPhysicalIds.Clear();
+                    _isolationApplied=false;
+                    if(!HidHideManager.Restore())
+                        _conversionError+=" · "+Lang.T("设备恢复待完成：","Device restoration incomplete: ")+HidHideManager.LastError;
+                }
                 TestLog.Add("转换准备失败："+ex.Message);return false;
             }
         }
     }
     private void CheckNewPhysicalDevices()
     {
-        if(UiPreview.Enabled)return;
-        if(!_running||_physicalSessionPreparing||_closingInputSession||Environment.TickCount64<_nextIsolationRetry)return;
-        var candidates=DeviceCatalog.HideCandidates(_controllerDiscovery.Devices);
-        _physicalXInputCandidate=ControllerVisuals.HasPhysicalXInputCandidate(_controllerDiscovery.Devices);
-        lock(_inputSessionGate)if(candidates.All(id=>_isolatedPhysicalIds.Contains(id)))return;
-        _physicalSessionPreparing=true;_physicalSessionReady=false;
-        _=Task.Run(()=>
+        if(UiPreview.Enabled||!_running||_physicalSessionPreparing||_closingInputSession)return;
+        var devices=_controllerDiscovery.Devices;
+        var candidates=DeviceCatalog.HideCandidates(devices);
+        if(!Monitor.TryEnter(_inputSessionGate))return;
+        try
         {
-            // Game may have cached the new raw device before isolation: require a clean restart.
-            bool ready=PreparePhysicalInputSession(_controllerDiscovery.Devices);
-            _nextIsolationRetry=Environment.TickCount64+(ready?0:5000);
-            _physicalSessionPreparing=false;
-        });
+            // Previously failed preparation may leave the old set unchanged. Do not
+            // return forever in that state when the new controller is unplugged.
+            if(_physicalSessionReady && candidates.All(_isolatedPhysicalIds.Contains))
+            {
+                PublishVerifiedSources(devices);
+                return;
+            }
+            _physicalSessionReady=false;
+            if(Environment.TickCount64<_nextIsolationRetry)return;
+            _physicalSessionPreparing=true;
+            int generation=_inputSessionGeneration;
+            _=Task.Run(()=>
+            {
+                lock(_inputSessionGate)
+                {
+                    if(generation!=_inputSessionGeneration)return;
+                    try
+                    {
+                        if(!_running||_closingInputSession)return;
+                        bool ready=PreparePhysicalInputSession(devices);
+                        _nextIsolationRetry=Environment.TickCount64+(ready?0:5000);
+                        if(ready)Interlocked.Exchange(ref _nextSourceProbe,0);
+                    }
+                    finally{_physicalSessionPreparing=false;}
+                }
+            });
+        }
+        finally{Monitor.Exit(_inputSessionGate);}
     }
-    private void RestorePhysicalInputSession()
+    private bool RestorePhysicalInputSession()
     {
-        if(UiPreview.Enabled)return;
-        _physicalSessionReady=false;
+        if(UiPreview.Enabled)return true;
         lock(_inputSessionGate)
         {
+            // A scheduled re-check must not reapply driver settings after Stop.
+            _inputSessionGeneration++;
+            _physicalSessionPreparing=false;
+            _physicalSessionReady=false;
+            _nextIsolationRetry=0;
+            PublishVerifiedSources(Array.Empty<ControllerDevice>());
             bool restored=HidHideManager.Restore();_isolatedPhysicalIds.Clear();
-            if(restored)_isolationApplied=false;
+            // The next Start must retry recovery even if this Stop could not restore.
+            _isolationApplied=false;
+            if(restored)_conversionError="";
             if(!restored){_conversionError=Lang.T("停止后设备恢复待完成：","Device restoration incomplete: ")+HidHideManager.LastError;TestLog.Add(_conversionError);}
+            return restored;
         }
     }
 }

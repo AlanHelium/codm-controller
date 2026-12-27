@@ -1,4 +1,4 @@
-namespace CODMControllerProbe;
+﻿namespace CODMControllerProbe;
 
 /// <summary>
 /// 手感设置：左摇杆 / 右摇杆·腰射 / 右摇杆·开镜（按住 LT）三套独立的
@@ -33,6 +33,8 @@ public class FeelForm : Form
     private Button btnRightAds = null!;
     private readonly List<Button> _sensBtns = new(); // 本窗口 10 档胶囊（高级/Pro）
     private Label _lblSensHint = null!;            // 档位区说明
+    private readonly float _adsMultiplier;
+    internal int InitialStick;
     private int _sensLevel;                        // 当前档位（0-9 对应 1~10）
     private readonly Action<int> _onSensLevelChanged; // 档位切换回调（MainForm 应用+保存）
     private Label lblAntiVal = null!;
@@ -65,7 +67,7 @@ public class FeelForm : Form
                     Action<float[]> onFineTuneChanged,
                     int sensLevel, Action<int> onSensLevelChanged,
                     bool nudgeCursor, Action<bool> onNudgeChanged,
-                    int outputHz, Action<int> onOutputHzChanged)
+                    int outputHz, Action<int> onOutputHzChanged,float adsMultiplier=1f)
     {
         // 编辑对象 = 母版（出厂基准）；显示对象 = 转发曲线（母版 × 档位，MainForm 派生好）
         _edit = new[] { editLeft, editRight, editAds };
@@ -77,7 +79,7 @@ public class FeelForm : Form
         _enableFastProne = enableFastProne;
         _onFastProneChanged = onFastProneChanged;
         _onFineTuneChanged = onFineTuneChanged;
-        _sensLevel = sensLevel;
+        _sensLevel = sensLevel;_adsMultiplier=adsMultiplier;
         _onSensLevelChanged = onSensLevelChanged;
         _nudgeCursor = nudgeCursor;
         _onNudgeChanged = onNudgeChanged;
@@ -92,7 +94,7 @@ public class FeelForm : Form
         Font = Assets.Ui(9.5F);
         Assets.Skin(this); // 奶油白背景 + 橘猫图标
         BuildLayout();
-        Load += (_, _) => SwitchStick(0);
+        Load += (_, _) => SwitchStick(InitialStick);
     }
 
     /// <summary>窗口移动到不同 DPI 显示器：重建全部布局（按新缩放因子等比缩放）。</summary>
@@ -124,7 +126,8 @@ private UiStack? _gainXBlock, _gainYBlock;
         shell.Controls.Add(tabs,0,0); shell.SetColumnSpan(tabs,2);
         canvas=new Panel {Dock=DockStyle.Fill,BackColor=Assets.CanvasDark,Margin=new Padding(0,0,Dpi.Px(18),0)};
         canvas.Paint+=CanvasPaint; canvas.MouseDown+=CanvasMouseDown; canvas.MouseMove+=CanvasMouseMove;
-        canvas.MouseUp+=(_,_)=>{_dragPoint=-1;_onChange();}; canvas.Resize+=(_,_)=>canvas.Invalidate(); shell.Controls.Add(canvas,0,1);
+        void EndDrag(){if(_dragPoint<0)return;_dragPoint=-1;_onChange();canvas.Invalidate();}
+        canvas.MouseUp+=(_,_)=>EndDrag();canvas.MouseCaptureChanged+=(_,_)=>{if(!canvas.Capture)EndDrag();}; canvas.Resize+=(_,_)=>canvas.Invalidate(); shell.Controls.Add(canvas,0,1);
         var viewport=new Panel {Dock=DockStyle.Fill,AutoScroll=true,Margin=Padding.Empty};
         var parameters=UiLayout.Stack(); viewport.Controls.Add(parameters); shell.Controls.Add(viewport,1,1);
         var response=UiLayout.Card(parameters,Lang.T("当前摇杆参数","Stick response"),Lang.T("曲线图横轴为输入，纵轴为输出。拖动控制点调整响应。","Input is horizontal; output is vertical. Drag control points to adjust the response."));
@@ -359,15 +362,16 @@ private UiStack? _gainXBlock, _gainYBlock;
         {
             0 => 1f,
             1 => FeelCurve.FreeSensScale(_sensLevel),
-            _ => FeelCurve.AdsSensScale(_sensLevel),
+            _ => FeelCurve.AdsSensScale(_sensLevel)*_adsMultiplier,
         };
         float anti = edit.Points.Count > 0 ? edit.Points[0].Y : 0f;
-        float span = Math.Max(s - anti, 0.1f);
+        float span = s-anti;
+        if(span<=.0001f)return;
         float yEdit = anti + (yDisp - anti) * (1f - anti) / span;
         edit.SetPoint(_dragPoint, new PointF(x, Math.Clamp(yEdit, 0f, 1f)));
         // 显示曲线同步该点 → 画布拖动实时跟手（松手后 _onChange 再按母版重派生校准）
         if (_dragPoint < disp.Points.Count)
-            disp.SetPoint(_dragPoint, new PointF(x, Math.Clamp(yDisp, 0f, 1f)));
+            disp.SetPoint(_dragPoint, new PointF(x, Math.Clamp(yDisp, Math.Max(0,anti-anti*span/(1-anti)), Math.Min(1,s))));
         canvas.Invalidate();
     }
 }

@@ -173,12 +173,14 @@ public partial class MainForm : Form
     private bool _vigemBusMissing;
     private string _vigemError = "";
     private IDualShock4Controller? _ds4;
-    private bool _running;
-    private int _sourceSlot = -1;
+    private volatile bool _running;
+    private volatile int _sourceSlot = -1;
     private readonly KeyMap _map = new();
     private ushort _comboMask = 0x00C0; // 切换光标组合键（默认 L3+R3，可在键位修正中自定义）
     private int _cursorSwitchMode;      // 切光标触发方式：0=组合键（L3+R3） 1=单键（Xbox=Home / DS=触摸板）
-    private bool _outputPaused = true;
+    private volatile bool _outputPaused = true;
+    private long _hidOpenedAt;
+    private int _cursorMoveRevision;
     private long _lastSonyFrameTick; // Sony 最后收到输入帧的时间（连续无数据才暂停，防瞬时抖动误判断开）
     private long _startedTick;   // 本次转换启动时刻（诊断报告运行时长用）
     private bool _noPadWarned;
@@ -249,6 +251,8 @@ public partial class MainForm : Form
         BuildLayout();
         WireEvents();
         UiPreview.Attach(this);
+        _dragSave.Tick+=(_,_)=>{_dragSave.Stop();SaveSettings();};
+        FormClosed+=(_,_)=>_dragSave.Dispose();
         _timer = new System.Windows.Forms.Timer { Interval = 50 };
         _timer.Tick += (_, _) => RefreshUiFromLoop();
 
@@ -257,7 +261,7 @@ public partial class MainForm : Form
         _cursorMoveTimer.Tick += (_, _) =>
         {
             _cursorMoveTimer.Stop();
-            if (_running && IsGameForeground()) MoveCursorToGameCorner();
+            if (_running && _cursorMoveRevision==_mappingRevision && IsGameForeground()) MoveCursorToGameCorner();
         };
 
         // 枪声检测震动：检测到爆音 → 实体手柄震动脉冲
@@ -277,6 +281,8 @@ public partial class MainForm : Form
         // 首次启动（或升级后的新配置）：窗口显示后弹出 3 步使用引导；看完即标记并保存
         Shown += (_, _) =>
         {
+            if(SettingsStore.Recovered&&!UiPreview.Enabled)
+                TestLog.Add("配置文件异常，已恢复上一份有效备份。");
             if (_firstRun && !UiPreview.Enabled)
             {
                 _firstRun = false;
@@ -289,7 +295,7 @@ public partial class MainForm : Form
         {
             if (UiPreview.Enabled) return;
             _closingInputSession=true;
-            SaveSettings();
+            _dragSave.Stop();SaveSettings();
             StopConversion();
         };
     }
@@ -389,11 +395,11 @@ public partial class MainForm : Form
             // 版本档位：0=免费版（全部调节开放） 2=Pro 版（+语音/震动）。
             // 正式版默认免费，凭激活码/作者解锁升 Pro；FreeDemo 恒为免费版。
             // All features are open; legacy tier fields are retained only for configuration compatibility.
-            Lang.En = s.Language == 1;
+            Lang.En = s.Language == 1;_pageMotion=s.PageMotion;
             _fineTuneGains = s.FineTuneGains is { Length: 6 } ? s.FineTuneGains : new[] { 1f, 1f, 1f, 1f, 1f, 1f };
             ApplyVersionedCurves(s); // 按版本档位重建曲线（免费/高级=出厂×档位，Pro=自定义）
             // 会话起点留痕：下次测试日志第一行即可确认运行版本与关键开关，避免"旧进程没退干净/跑错版本"争议。
-            TestLog.Add($"会话启动: 版本=v3.5.18 交换肩键扳机={_swapShoulderTriggers} WASD移动={_expWasdMove} 映射区绑定={_padKeyMap.Count} 条 输入方式={_inputChannel+1}");
+            TestLog.Add($"会话启动: 版本=v3.6.5 交换肩键扳机={_swapShoulderTriggers} WASD移动={_expWasdMove} 映射区绑定={_padKeyMap.Count} 条 输入方式={_inputChannel+1}");
         }
         catch { /* 设置加载失败使用出厂默认 */ }
     }
@@ -407,6 +413,8 @@ public partial class MainForm : Form
         d.VersionLevel = _versionLevel;          // 恢复默认不降级：保留当前版本档位
         d.ProUnlocked = _versionLevel >= 2;
         d.Language = Lang.En ? 1 : 0;            // 恢复默认保留语言选择
+        _pageMotion = d.PageMotion;
+        _invalidateStudioPages = true;
         if (!UiPreview.Enabled) SettingsStore.Save(d);
 
         // 内存状态同步重置（与 LoadSettings 一致，保证运行中的转发/界面立刻用默认值）
@@ -474,6 +482,8 @@ public partial class MainForm : Form
         RefreshSensArea();       // 档位胶囊/封装行/总结行/致谢条同步
         RefreshVersionBadge();
         SetStatus("已恢复默认设置", Assets.PrimaryOrange);
+        // The embedded confirmation closes back to its parent and refreshes it.
+        if (!_studioForms.Any(f=>f is not SettingsForm)) QueueStudioRefresh();
     }
 
     /// <summary>
@@ -676,7 +686,7 @@ public partial class MainForm : Form
             GyroInvertY = _gyroInvertY,
             FreeSensLevel = _freeSensLevel,
             AdsMultiplier = _adsMultiplier,
-            Language = Lang.En ? 1 : 0,
+            Language = Lang.En ? 1 : 0,PageMotion=_pageMotion,
             PadKeyMap = new List<PadKeyBind>(_padKeyMap),
             ExpRsCombo = _expRsCombo,
             FireModeEnabled = _fireModeEnabled,
@@ -721,22 +731,42 @@ public partial class MainForm : Form
         var s = SettingsStore.LoadFrom(dlg.FileName);
         if (s == null)
         {
-            SetStatus(Lang.T("导入失败：文件无效或已损坏", "Import failed: invalid or corrupted file"), Color.FromArgb(239, 68, 68));
+            MessageBox.Show(this,Lang.T("文件无效或损坏，原配置未改动。请选择本工具导出的配置。","Invalid file. Select a configuration exported by this app. Your settings were not changed."));
             return;
         }
         // 导入覆盖当前设置：写入默认配置路径 → 重走一次加载逻辑（曲线/键位/封装/震动全部应用）
-        if (!UiPreview.Enabled) SettingsStore.Save(s);
+        if (!UiPreview.Enabled) {
+            SettingsStore.Save(s);
+            if(SettingsStore.LastSaveFailed){MessageBox.Show(this,Lang.T("配置无法写入，请检查磁盘空间和目录权限。","Cannot save. Check disk space and folder access."));return;}
+        }
         LoadSettings();
         ApplyVersionedCurves(s);
-        RefreshSensArea();
+        RefreshImportedViews();
         RefreshVersionBadge();
         _shotRumble.Sensitivity = _shotSens;
         SetStatus(Lang.T("配置已导入并生效", "Config imported and applied"), Color.FromArgb(5, 150, 105));
-        BeginInvoke(()=>ShowStudioSection(_studioSection));
+    }
+
+    private void RefreshImportedViews()
+    {
+        // Even a same-language import replaces settings captured by cached controls.
+        _invalidateStudioPages = true;
+        bool languageChanged = _studioLang != Lang.En;
+        ApplyLang();
+        if (!languageChanged) QueueStudioRefresh();
     }
 
     /// <summary>手感/键位改动后立即保存（FeelForm/RemapForm 的变更回调）。</summary>
-    private void SaveSettingsNow() => SaveSettings();
+    private readonly System.Windows.Forms.Timer _dragSave=new(){Interval=250};
+    private void SaveSettingsNow()
+    {
+        _settingsRevision++;
+        if(UiPreview.Enabled)return;
+        if(!InvokeRequired&&Control.MouseButtons==MouseButtons.Left&&(_studioSection==1||_studioForms.OfType<FeelForm>().Any())){
+            _dragSave.Stop();_dragSave.Start();return;
+        }
+        SaveSettings();
+    }
 
     private void BuildLayout()
     {
@@ -1581,57 +1611,6 @@ public partial class MainForm : Form
         catch { /* 窗口关闭竞态：忽略 */ }
     }
 
-    /// <summary>
-    /// 清理驱动安装器（HidHide / ViGEm）在用户桌面与公共桌面创建的快捷方式图标，
-    /// 保证用户体验 = 只有一个程序，桌面不出现第三方图标。
-    /// 双重匹配：快捷方式文件名，以及快捷方式指向的 exe 目标路径（某些安装器快捷方式名不含关键词）。
-    /// </summary>
-    private static void CleanDriverDesktopShortcuts()
-    {
-        try
-        {
-            var dirs = new[]
-            {
-                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
-            };
-            foreach (var dir in dirs)
-            {
-                if (!Directory.Exists(dir)) continue;
-                foreach (var lnk in Directory.GetFiles(dir, "*.lnk"))
-                {
-                    var name = Path.GetFileNameWithoutExtension(lnk);
-                    var target = ShortcutTarget(lnk);
-                    bool hit = name.IndexOf("HidHide", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                               name.IndexOf("ViGEm", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                               (target != null && (target.IndexOf("HidHide", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                                   target.IndexOf("ViGEm", StringComparison.OrdinalIgnoreCase) >= 0));
-                    if (!hit) continue;
-                    try { File.Delete(lnk); CrashLog.Write("已清理桌面快捷方式: " + lnk + " → " + target); }
-                    catch (Exception ex) { CrashLog.Write("清理快捷方式失败 " + lnk + ": " + ex); }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            CrashLog.Write("清理桌面快捷方式异常: " + ex);
-        }
-    }
-
-    /// <summary>读取 .lnk 快捷方式指向的目标 exe 路径（WScript.Shell COM）。失败返回 null。</summary>
-    private static string? ShortcutTarget(string lnkPath)
-    {
-        try
-        {
-            var shellType = Type.GetTypeFromProgID("WScript.Shell");
-            if (shellType == null) return null;
-            dynamic shell = Activator.CreateInstance(shellType)!;
-            dynamic sc = shell.CreateShortcut(lnkPath);
-            return (string?)sc.TargetPath;
-        }
-        catch { return null; }
-    }
-
     /// <summary>打开手感窗口（微调 / 曲线编辑共用入口，免费版同样开放）。</summary>
     private void OpenFeelForm()
     {
@@ -1645,7 +1624,7 @@ public partial class MainForm : Form
                 SaveSettingsNow();
             },
             _enableFastProne, v => { _enableFastProne = v; SaveSettingsNow(); RefreshSummary(); },
-            ft => { _fineTuneGains = ft; SaveSettingsNow(); },
+            ft => { _fineTuneGains = ft; },
             _freeSensLevel, level =>
             {
                 _freeSensLevel = level;
@@ -1653,7 +1632,7 @@ public partial class MainForm : Form
                 RefreshSensArea();  // 主页 20 档胶囊同步高亮
             },
             _nudgeCursor, v => { _nudgeCursor = v; SaveSettingsNow(); }, // 推左摇杆移动光标（重生避让）开关
-            _outputHz, hz => { _outputHz = hz; SaveSettingsNow(); }); // 输出频率（后台注入线程刷新率，真实生效）
+            _outputHz, hz => { _outputHz = hz; SaveSettingsNow(); },_adsMultiplier); form.InitialStick=_studioStick; // 输出频率（后台注入线程刷新率，真实生效）
         MountStudioForm(form);
     }
 
@@ -1724,6 +1703,7 @@ public partial class MainForm : Form
         // 无论切到哪个模式，都把光标移开：组合键/按钮的意图就是"确保锁定在手柄模式"，
         // 且游戏有时切出光标后系统对 On/Off 感知不准，统一移光标最省心。
         _cursorMoveTimer.Stop();
+        _cursorMoveRevision=_mappingRevision;
         _cursorMoveTimer.Start();
         if (_audioCursorToggle && !audioForPress && IsGameKeyTargetForeground(_gameKeys.CurrentTarget)
             && Environment.TickCount64 - _lastButtonAudioAt > 150) VoicePlayer.Play(_voiceMode);
@@ -2295,8 +2275,7 @@ public partial class MainForm : Form
                 _loopThread.Join(9000); // 最多等 300ms：注入线程正在 Sleep 也能及时退出
             _loopThread = null;
         }
-        PauseOutput();
-        _sourceSlot = -1;
+        ClearInputSource();
         _shotRumble.Stop();       // 停止枪声监听
         SonyHidPad.Close();   // 关闭 Sony HID 读取通道
         XboxHidPad.Close();   // 关闭 Xbox One/Series HID 直读通道
@@ -2319,9 +2298,11 @@ public partial class MainForm : Form
         if (_tapHDownTick != 0) { SendKeyState(KEY_H_VK, KEY_H_SCAN, "H", down: false, out _); _tapHDownTick = 0; }
         try { _ds4?.Disconnect(); } catch { /* 忽略 */ }
         _ds4 = null;
-        _gameKeys.Release();RestorePhysicalInputSession();
-        SetHidHideTip(Lang.T("已停止 · 可安全拔出/更换手柄", "Stopped · safe to unplug or switch pads"), Assets.SubText);
+        _gameKeys.Release();
+        bool restored=RestorePhysicalInputSession();
         btnToggle.Text = Lang.T("启动转换", "Start");
+        if(!restored){SetStatus(_conversionError,Assets.ErrRed);SetHidHideTip(_conversionError,Assets.ErrRed);return;}
+        SetHidHideTip(Lang.T("已停止 · 可安全拔出/更换手柄", "Stopped · safe to unplug or switch pads"), Assets.SubText);
         SetStatus(Lang.T("已停止", "Stopped"), Color.FromArgb(107, 114, 128));
     }
 
@@ -2347,7 +2328,7 @@ public partial class MainForm : Form
             try
             {
                 if (!System.IO.File.Exists(path)) return fallback;
-                var all = System.IO.File.ReadAllLines(path);
+                long cursor=-1;var all=TestLog.ReadNew(path,ref cursor).Split('\n',StringSplitOptions.RemoveEmptyEntries);
                 return string.Join("\n", all.Skip(Math.Max(0, all.Length - n)));
             }
             catch { return fallback; }
@@ -2445,6 +2426,26 @@ public partial class MainForm : Form
         Line("");
         Line("===== 报告结束（直接复制以上全部内容粘贴即可） =====");
         return sb.ToString();
+    }
+
+    // A hot unplug ends the physical source, not the virtual DS4 session.
+    // Discard delayed actions and capture data from the retired device.
+    private void ClearInputSource()
+    {
+        lock(_keyboardBindingGate)
+        {
+            _sourceSlot=-1;
+            _lastSonyFrameTick=_hidOpenedAt=0;
+            _captureFrameAt=0;_captureFrame=default;
+            _mappingRevision++;
+            _mappingAwaitRelease=false;
+            _sourceName="";_sourceIsDs=false;
+            _bWasDown=_dpadLeftWasDown=_l3Prev=false;
+            _lastDpadLeftPressTick=0;
+            _gyroSx=_gyroSy=_wasdMagnitudePercent=0;
+            PauseOutput();
+            _gameKeys.Pump();
+        }
     }
 
     private void PauseOutput()
@@ -2619,27 +2620,40 @@ public partial class MainForm : Form
     private void PollCore()
     {
         if (!_running) return;
+        if (_loopStop || !_physicalSessionReady)
+        {
+            if(_sourceSlot>=0 || _captureFrameAt!=0 || !_outputPaused || _hidOpenedAt!=0)
+            {
+                ClearInputSource();
+                SonyHidPad.Close();XboxHidPad.Close();
+            }
+            _gameKeys.Pump();_wasdShiftHold.Pump();
+            return;
+        }
 
         // ---- 尚未拿到实体手柄：探测（直连模式，可直接打开设备）----
         if (_sourceSlot < 0 && !SonyHidPad.IsOpen && !XboxHidPad.IsOpen)
         {
-            PauseOutput();
-            if (_loopStop||!_physicalSessionReady) return;
-            if(Environment.TickCount64<_nextSourceProbe)return;
+            if(_captureFrameAt!=0 || !_outputPaused || _hidOpenedAt!=0)ClearInputSource();
+            _gameKeys.Pump();_wasdShiftHold.Pump();
+            if(Environment.TickCount64<Interlocked.Read(ref _nextSourceProbe))return;
             _nextSourceProbe=Environment.TickCount64+500;
             int slot = _physicalXInputCandidate?FindConnectedXInputSlot():-1;
             if (slot < 0)
             {
                 // XInput 没有 → 尝试 Sony HID 通道（DS4 / DualSense / DualSense Edge）
-                if (SonyHidPad.Open())
+                var devices=_verifiedSources;
+                if (devices.Any(SonyHidPad.Supported) && SonyHidPad.Open(devices))
                 {
+                    _hidOpenedAt=Environment.TickCount64;
                     _noPadWarned = false;
                     SetStatus(BuildSonyStatus(), Color.FromArgb(5, 150, 105));
                     return;
                 }
                 // Sony 也没有 → 尝试 Xbox One/Series 手柄 HID 直读（第三方 One 协议手柄无 XInput 驱动时）
-                if (XboxHidPad.Open())
+                if (XboxHidPad.Open(devices))
                 {
+                    _hidOpenedAt=Environment.TickCount64;
                     _noPadWarned = false;
                     SetStatus(Lang.T("运行中 · 手柄已连接（", "Running · pad connected (") + XboxHidPad.KindName() + Lang.T("，Xbox HID）", ", Xbox HID)"), Color.FromArgb(5, 150, 105));
                     return;
@@ -2663,9 +2677,6 @@ public partial class MainForm : Form
             _noPadWarned = false;
             _sourceSlot = slot;
 
-            // 预热：调用一次 XInputGetState，让 XInput 运行时缓存实体手柄句柄
-            XInputNative.XInputGetState(slot, out _);
-
             // 使用白名单转换进程的缓存句柄连续读取。
             SetStatus(Lang.T("运行中 · 手柄已连接（XInput 槽位 ", "Running · pad connected (XInput slot ") + slot + "）", Color.FromArgb(5, 150, 105));
             return;
@@ -2675,7 +2686,7 @@ public partial class MainForm : Form
 
         if (SonyHidPad.IsOpen && SonyHidPad.Read(out var sg))
         {
-            _lastSonyFrameTick = Environment.TickCount64;
+            _lastSonyFrameTick = _hidOpenedAt = Environment.TickCount64;
             UpdateRawDisplay(sg);
             ProcessPhysicalFrame(sg,isDs:true);
             SetSourceStatus(SonyHidPad.KindName());   // 显示具体型号：DualShock 4 / DualSense / DualSense Edge
@@ -2686,30 +2697,37 @@ public partial class MainForm : Form
 
         if (XboxHidPad.IsOpen && XboxHidPad.Read(out var xg))
         {
+            _hidOpenedAt=Environment.TickCount64;
             UpdateRawDisplay(xg);
             ProcessPhysicalFrame(xg,isDs:false);
             SetSourceStatus(Lang.T("Xbox 系", "Xbox"));
             return;
         }
-        // Sony 打开但本轮回读无新帧：可能是手柄静止节流或瞬时调度抖动——不立即暂停输出。
-        // 只有连续 2 秒收不到任何帧才判定超时暂停（否则一次抖动就让游戏看到手柄"断开-重连"= 时断时连）
-        if (SonyHidPad.IsOpen)
+        if (SonyHidPad.IsOpen || XboxHidPad.IsOpen)
         {
-            if (_lastSonyFrameTick != 0 && Environment.TickCount64 - _lastSonyFrameTick > 2000)
+            // Read() already tolerates brief scheduling gaps. Once its last
+            // report expires, release immediately instead of replaying it.
+            if(_captureFrameAt!=0 || !_outputPaused)
             {
-                PauseOutput();
-                SetStatus("Sony 输入报告超时（连续 2 秒无数据）· 输出已暂停", Color.FromArgb(217, 119, 6));
+                long last=_hidOpenedAt;
+                ClearInputSource();
+                _hidOpenedAt=last;
+            }
+            _gameKeys.Pump();_wasdShiftHold.Pump();
+            if(_hidOpenedAt==0)_hidOpenedAt=Environment.TickCount64;
+            if(Environment.TickCount64-_hidOpenedAt>=2000)
+            {
+                SonyHidPad.Close(); XboxHidPad.Close();
+                _hidOpenedAt=_nextSourceProbe=0;
             }
             return;
         }
-        if (XboxHidPad.IsOpen) { PauseOutput(); return; } // // Xbox HID 已开但暂无数据：等待唤醒，避免反复枚举
 
-        if (!_physicalXInputCandidate || XInputNative.XInputGetState(_sourceSlot, out var state) != XInputNative.ERROR_SUCCESS)
+        if (_sourceSlot<0 || !_physicalXInputCandidate || XInputNative.XInputGetState(_sourceSlot, out var state) != XInputNative.ERROR_SUCCESS)
         {
-            // 缓存句柄失效（手柄拔出/驱动重置），直连模式下可重新打开设备
-            PauseOutput();
-            _sourceSlot = -1;
-            SetStatus(Lang.T("手柄连接中断 · 请重启本工具", "Pad connection lost · restart this app"), Color.FromArgb(217, 119, 6));
+            ClearInputSource();
+            _nextSourceProbe=Environment.TickCount64+80;
+            SetStatus(Lang.T("手柄连接中断 · 正在重新连接", "Pad disconnected · reconnecting"), Color.FromArgb(217, 119, 6));
             UpdateRawPending(Lang.T("按键：已断开", "Keys: disconnected"), Lang.T("轴：已断开", "Axes: disconnected"));
             return;
         }
@@ -2753,7 +2771,7 @@ public partial class MainForm : Form
     {
         for (int i = 0; i < 4; i++)
         {
-            if (XInputNative.XInputGetCapabilities(i, XInputNative.XINPUT_FLAG_GAMEPAD, out _) ==
+            if (XInputNative.XInputGetState(i, out _) ==
                 XInputNative.ERROR_SUCCESS)
                 return i;
         }
@@ -3381,10 +3399,10 @@ public partial class MainForm : Form
                 _fireModeCombo = mask;
                 _fireModeWasDown = _fireModeSent = false;
                 MappingEdited(()=>{});
-            }, initialSection:section,onReport:()=>MountStudioForm(new DiagnosticForm(BuildDiagnosticReport)),movementStatus:WasdLiveStatus,mappingStatus:()=>_gameKeys.MappingStatus(),onCleanup:()=>{Close();UninstallDrivers();},keyboardChordsEnabled:_keyboardChordsEnabled,keyboardChords:_keyboardChords.Select(c=>c.Normalize()!).ToList(),onKeyboardChords:SetKeyboardChords,experimentalCursorEnabled:_experimentalCursorEnabled,experimentalCursorKey:_experimentalCursorKey,onExperimentalCursor:SetExperimentalCursor,confirmKeyboardBindings:ConfirmKeyboardBindings,captureChanged:SetMappingCapture,readKeyboardChords:()=>{lock(_keyboardBindingGate)return(_keyboardChordsEnabled,_keyboardChords.Select(c=>c.Normalize()!).ToList());},readShortcut:ReadPadShortcut,onShortcut:SetPadShortcut,readPhysical:ReadPhysicalCapture,readHolds:ReadHoldOptions,onHoldEnabled:SetHoldEnabled,readRun:()=>_enableRun,onBrandSettings:BrandSettingsAction,onUpdate:UpdateAction,onRepair:OpenConnectionRepair,inputChannel:_inputChannel,onInputChannel:SetInputChannel);
+            }, initialSection:section,onReport:()=>MountStudioForm(new DiagnosticForm(BuildDiagnosticReport)),movementStatus:WasdLiveStatus,mappingStatus:()=>_gameKeys.MappingStatus(),onCleanup:()=>{Close();UninstallDrivers();},keyboardChordsEnabled:_keyboardChordsEnabled,keyboardChords:_keyboardChords.Select(c=>c.Normalize()!).ToList(),onKeyboardChords:SetKeyboardChords,experimentalCursorEnabled:_experimentalCursorEnabled,experimentalCursorKey:_experimentalCursorKey,onExperimentalCursor:SetExperimentalCursor,confirmKeyboardBindings:ConfirmKeyboardBindings,captureChanged:SetMappingCapture,readKeyboardChords:()=>{lock(_keyboardBindingGate)return(_keyboardChordsEnabled,_keyboardChords.Select(c=>c.Normalize()!).ToList());},readShortcut:ReadPadShortcut,onShortcut:SetPadShortcut,readPhysical:ReadPhysicalCapture,readHolds:ReadHoldOptions,onHoldEnabled:SetHoldEnabled,readRun:()=>_enableRun,onBrandSettings:BrandSettingsAction,onUpdate:UpdateAction,onRepair:OpenConnectionRepair,inputChannel:_inputChannel,onInputChannel:SetInputChannel,pageMotion:_pageMotion,motionChanged:enabled=>{_pageMotion=enabled;if(!enabled)_studioContent.Finish();SaveSettingsNow();});
         form.PrepareForStudio(section, (child,title) => MountStudioForm(child,title));
         MountStudioForm(form,StudioSections[Math.Clamp(section+1,1,7)],root:true);
-        RefreshSensArea(); // 设置窗口里改的档位/趴下 → 主界面总结行同步
+
     }
 
     /// <summary>解锁 Pro 窗口：收款码（待嵌入）+ 激活码输入；激活成功 → 保存 + 刷新版本状态。</summary>
@@ -3398,7 +3416,6 @@ public partial class MainForm : Form
     {
         _freeSensLevel = Math.Clamp(idx, 0, 19);
         ApplySensLevel();
-        SaveSettingsNow();
     }
 
     /// <summary>设置窗口回调：ADS（开镜）灵敏度倍率 0.50~1.50 → 重算开镜曲线并保存（全版本开放）。</summary>
@@ -3671,3 +3688,4 @@ public partial class MainForm : Form
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 }
+

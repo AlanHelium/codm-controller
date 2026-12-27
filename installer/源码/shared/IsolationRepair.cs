@@ -32,6 +32,24 @@ public static class IsolationRepair
     {
         if(root==null)return new(false,false,true,"未找到程序目录；请从软件内修复入口运行，或将完整修复包放在已登记程序之外的独立目录");
         string target=SafeFiles.Child(root,Product.MainName);if(!File.Exists(target))return new(false,false,true,"转换器主程序缺失，请使用完整独立修复包恢复程序文件");
+        if(!verifyHardware)
+        {
+            // Setup adds only this executable. Leave global mode and other applications' rules alone.
+            var existing=HidHideManager.TakeSnapshot();
+            if(!existing.Success){log(existing.Error);return new(false,false,true,"读取输入设置失败，请运行安装目录中的“修复工具.exe”");}
+            if(existing.Inverse)return new(false,false,true,"检测到反向名单模式，请运行安装目录中的“修复工具.exe”");
+            var path=HidHideManager.ToDriverImagePath(target);
+            if(string.IsNullOrWhiteSpace(path))return new(false,false,true,"无法确认程序路径，请运行安装目录中的“修复工具.exe”");
+            if(!existing.Whitelist.Contains(path,StringComparer.OrdinalIgnoreCase)){
+                if(!HidHideManager.SetWhitelist(existing.Whitelist.Append(path)))
+                    return new(false,false,true,"保存手柄访问设置失败，请运行安装目录中的“修复工具.exe”");
+                var check=HidHideManager.TakeSnapshot();
+                if(!check.Success||check.Inverse||!check.Whitelist.Contains(path,StringComparer.OrdinalIgnoreCase))
+                    return new(false,false,true,"手柄访问设置未生效，请运行安装目录中的“修复工具.exe”");
+                log("已为当前程序添加手柄访问权限");
+            }else log("当前程序已有手柄访问权限，保留原有设置");
+            return new(true,false,false,"组件已就绪，启动转换时检查实际手柄输入");
+        }
         if(!HidHideManager.RecoverPreviousSession(out bool recovered,out string recoveryError))return new(false,false,false,recoveryError);
         if(recovered)log("已恢复上次中断的隔离会话");
         var before=HidHideManager.TakeSnapshot();if(!before.Success)return new(false,false,false,before.Error);
@@ -51,7 +69,6 @@ public static class IsolationRepair
             normalized.Blacklist=before.Blacklist.Where(id=>!virtualIds.Contains(id)).ToList();
             Apply(normalized);
             log("已核对当前EXE的驱动路径，修正反向模式，排除游戏/浏览器及共享宿主的错误豁免，移除在场虚拟设备隐藏项");
-            if(!verifyHardware){complete=true;return new(true,false,false,"程序、组件和隔离规则已准备完成；启动转换时验证手柄输入");}
             var ids=DeviceCatalog.HideCandidates(devices);
             if(ids.Count==0){complete=true;return new(true,false,true,"隔离规则已修复；未接入可识别的实体手柄，实际隔离验证待接入");}
             IsolationProbe.StartWatchdog();

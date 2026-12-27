@@ -1,73 +1,74 @@
-using System;
 using System.Collections.Concurrent;
 using System.Text;
-
 namespace CODMControllerProbe;
 
-/// <summary>
-/// 测试记录日志：供「测试记录」窗口实时展示与一键复制，同时写文件供诊断读取。
-/// 记录点：输入源切换、WASD 方向/角度/幅度、Shift 冲刺状态、触摸板按下/松开。
-/// </summary>
 public static class TestLog
 {
-    private static readonly ConcurrentQueue<string> _lines = new();
-    private static readonly object _fileLock = new();
-    private static long _lastFlush;
-    private static readonly string _filePath = System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "CODMControllerProbe", "test_log.txt");
-
-    public static string FilePath => _filePath;
-
+    private static readonly ConcurrentQueue<string> Pending=new();
+    private static readonly object Gate=new();
+    private static readonly System.Threading.Timer Writer=new(_=>Flush(),null,Timeout.Infinite,Timeout.Infinite);
+    private static int scheduled;
+    public static string FilePath {get;}=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CODMControllerProbe","test_log.txt");
+    private const int TailLimit=128*1024;
+    private const int FileLimit=8*1024*1024;
+    private static long _offset=-1;
+    private static long generation;
+    private static long shownGeneration;
     public static void Add(string line)
     {
         if(UiPreview.Enabled)return;
-        string entry = $"{DateTime.Now:HH:mm:ss.fff} {line}";
-        _lines.Enqueue(entry);
-        while (_lines.Count > 800) _lines.TryDequeue(out _);
-        // 批量写盘（≥150ms 一次）：原来每次调用都同步 File.AppendAllText（打开/写/关文件），
-        // 高频日志（WASD/扳机边沿/映射）会拖慢输出循环 → 延迟感、不跟手。
-        long now = Environment.TickCount64;
-        if (now - _lastFlush >= 150) { _lastFlush = now; FlushFile(); }
+        Pending.Enqueue($"{DateTime.Now:HH:mm:ss.fff} {line}");
+        while(Pending.Count>4096)Pending.TryDequeue(out _);
+        if(Interlocked.Exchange(ref scheduled,1)==0)Writer.Change(220,Timeout.Infinite);
     }
-
-    private static void FlushFile()
+    internal static void Flush()
     {
-        var batch = new List<string>();
-        while (_lines.TryDequeue(out var line)) batch.Add(line);
-        if (batch.Count == 0) return;
-        try
-        {
-            lock (_fileLock)
-            {
-                var dir = System.IO.Path.GetDirectoryName(_filePath);
-                if (dir != null) System.IO.Directory.CreateDirectory(dir);
-                System.IO.File.AppendAllLines(_filePath, batch);
-            }
+        lock(Gate){
+            Interlocked.Exchange(ref scheduled,0);
+            if(Pending.IsEmpty)return;
+            var batch=new List<string>();
+            while(batch.Count<4096&&Pending.TryDequeue(out var line))batch.Add(line);
+            try{
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+                if(File.Exists(FilePath)&&new FileInfo(FilePath).Length>=FileLimit){
+                    File.Move(FilePath,FilePath+".previous",true);generation++;
+                }
+                File.AppendAllLines(FilePath,batch,new UTF8Encoding(false));
+            }catch(IOException){}catch(UnauthorizedAccessException){}
         }
-        catch { /* 日志失败不影响主流程 */ }
     }
-
-    /// <summary>拉取并清空内存队列（供窗口定时刷新展示）。</summary>
+    internal static string ReadNew(string path,ref long cursor,int limit=TailLimit)
+    {
+        if(!File.Exists(path))return "";
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+        long length=file.Length;
+        if(cursor==length)return "";
+        if(cursor<0||cursor>length)cursor=0;
+        long start=Math.Max(cursor,length-limit);file.Position=start;
+        using var reader=new StreamReader(file,Encoding.UTF8);
+        if(start!=cursor)reader.ReadLine();
+        var result=reader.ReadToEnd();cursor=file.Position;return result;
+    }
+    public static void BeginView(){lock(Gate){_offset=-1;shownGeneration=generation;}}
     public static string Drain()
     {
-        FlushFile();
-        try { return System.IO.File.ReadAllText(_filePath); } catch { return ""; }
+        if(!Monitor.TryEnter(Gate))return "";
+        try{
+            if(shownGeneration!=generation){shownGeneration=generation;_offset=-1;}
+            return ReadNew(FilePath,ref _offset);
+        }catch(IOException){return "";}catch(UnauthorizedAccessException){return "";}
+        finally{Monitor.Exit(Gate);}
     }
-
-    /// <summary>清空日志文件（窗口打开时调用，便于每次测试从干净状态开始）。</summary>
     public static void ResetFile()
     {
-        while (_lines.TryDequeue(out _)) { }
-        try
-        {
-            lock (_fileLock)
-            {
-                var dir = System.IO.Path.GetDirectoryName(_filePath);
-                if (dir != null) System.IO.Directory.CreateDirectory(dir);
-                System.IO.File.WriteAllText(_filePath, "—— 测试记录开始 ——\n");
-            }
+        if(UiPreview.Enabled)return;
+        lock(Gate){
+            Pending.Clear();
+            try{
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+                File.WriteAllText(FilePath,"—— 测试记录开始 ——\r\n");
+                File.Delete(FilePath+".previous");_offset=0;
+            }catch(IOException){}catch(UnauthorizedAccessException){}
         }
-        catch { /* 忽略 */ }
     }
 }

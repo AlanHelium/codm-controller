@@ -77,6 +77,14 @@ static class Program
             { RepairHardwareCheck.Run(args[1]); return; }
             if (args.Length == 2 && args[0] == "--hold-isolation-test")
             { RepairHardwareCheck.HoldForRecoveryTest(args[1]); return; }
+            // Handle an orphaned session on normal launch, even if the user
+            // never starts conversion again. Diagnostics and previews stay read-only.
+            if(!UiPreview.Enabled&&args.Length==0)
+            {
+                if(!HidHideManager.RecoverPreviousSession(out bool recovered,out string error))
+                    Trace("上次手柄恢复尚未完成："+error);
+                else if(recovered)Trace("已核对并恢复上次异常中断的输入设置");
+            }
             Trace("配置 WinForms（DPI/样式）...");
             // PerMonitorV2：字体按窗口所在显示器实际 DPI 渲染；布局由 Dpi.Px() 按同一因子等比缩放
             // （多显示器/虚拟屏环境：窗口在哪块屏，就按那块屏的比例放大，永不错位）。
@@ -106,7 +114,7 @@ static class Program
         }
         finally
         {
-            Trace("进入 finally，释放 Mutex");
+            TestLog.Flush();Trace("进入 finally，释放 Mutex");
             _mutex.ReleaseMutex();
         }
     }

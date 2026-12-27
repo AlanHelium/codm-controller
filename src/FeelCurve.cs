@@ -1,4 +1,4 @@
-namespace CODMControllerProbe;
+﻿namespace CODMControllerProbe;
 
 /// <summary>
 /// 手感响应曲线：输入推幅(0~1) → 输出推幅(0~1) 的平滑映射。
@@ -154,7 +154,7 @@ public class FeelCurve
         if (index == Points.Count - 1)
             Points[index] = new PointF(1f, y); // 终点 X 固定 1
         else
-            Points[index] = new PointF(Math.Clamp(p.X, xMin, xMax), y);
+            Points[index] = new PointF(xMin>xMax?Points[index].X:Math.Clamp(p.X, xMin, xMax), y);
         RecalcTans();
     }
 

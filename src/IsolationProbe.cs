@@ -105,15 +105,33 @@ public static class IsolationProbe
         File.Copy(self, _helper); // different executable path: deliberately NOT whitelisted
         return _helper;
     }
+    private static Process? _watchdog;
+    private static string ReadyName(string folder)=>@"Local\Burrito.RestoreReady."+Path.GetFileName(folder);
     public static void StartWatchdog()
     {
-        lock (Gate) {
-            var start = StartInfo(EnsureHelper());
+        lock(Gate)
+        {
+            if(_watchdog!=null&&!_watchdog.HasExited)return;
+            _watchdog?.Dispose();
+            _watchdog=null;
+            var start=StartInfo(EnsureHelper());
             start.ArgumentList.Add("--isolation-watchdog");
             start.ArgumentList.Add(Environment.ProcessId.ToString());
-            start.ArgumentList.Add(Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks.ToString());
+            using var owner=Process.GetCurrentProcess();
+            start.ArgumentList.Add(owner.StartTime.ToUniversalTime().Ticks.ToString());
             start.ArgumentList.Add(_folder!);
-            Process.Start(start)?.Dispose();
+            using var ready=new EventWaitHandle(false,EventResetMode.ManualReset,ReadyName(_folder!));
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(7));
+            var child=Process.Start(start)??throw new IOException("未能启动手柄恢复进程");
+            try
+            {
+                while(!ready.WaitOne(50))
+                    if(child.HasExited||timeout.IsCancellationRequested)
+                        throw new IOException("手柄恢复进程未就绪，未开始本次转换");
+                if(child.HasExited)throw new IOException("手柄恢复进程意外退出");
+                _watchdog=child;
+            }
+            catch {child.Dispose();throw;}
         }
     }
     public static bool HandleArguments(string[] args)
@@ -130,25 +148,45 @@ public static class IsolationProbe
             return true;
         }
         if (args.Length == 4 && args[0] == "--isolation-watchdog") {
-            int pid = int.Parse(args[1]); long ticks = long.Parse(args[2]);
-            try {
-                using var parent = Process.GetProcessById(pid);
-                if (parent.StartTime.ToUniversalTime().Ticks == ticks) parent.WaitForExit();
-            } catch (ArgumentException) { }
-            for (int i = 0; i < 3; i++) {
-                if (HidHideManager.RecoverOwner(pid, ticks)) break;
-                Thread.Sleep(300);
-            }
-            // Delete only files in the exact helper directory created by this session.
-            try {
-                string folder = Path.GetFullPath(args[3]);
-                string self = Path.GetFullPath(Environment.ProcessPath!);
-                if (Path.GetDirectoryName(self) == folder && Path.GetFileName(folder).StartsWith("CODMIsolation-", StringComparison.Ordinal)) {
-                    foreach (string file in Directory.GetFiles(folder))
-                        if (!file.Equals(self, StringComparison.OrdinalIgnoreCase)) File.Delete(file);
-                    // Windows locks the running EXE; remove old helper directories on next startup.
+            if(!int.TryParse(args[1],out int pid)||!long.TryParse(args[2],out long ticks)||pid<=0||ticks<=0||pid==Environment.ProcessId)
+                return true;
+            try
+            {
+                using var parent=Process.GetProcessById(pid);
+                if(parent.StartTime.ToUniversalTime().Ticks==ticks)
+                {
+                    // No rules are changed before the parent receives this acknowledgement.
+                    using(var ready=EventWaitHandle.OpenExisting(ReadyName(args[3])))ready.Set();
+                    parent.WaitForExit();
                 }
-            } catch { }
+            }
+            catch(ArgumentException){} // Parent gone.
+            catch(InvalidOperationException){} // Parent exited while acquiring its handle.
+            catch(WaitHandleCannotBeOpenedException){} // No parent awaiting acknowledgement.
+            catch(System.ComponentModel.Win32Exception){} // Recovery rechecks ownership.
+            // Give the driver time to become available after a crash; failed
+            // attempts keep the journal for a later restart or manual repair.
+            bool restored=false;
+            foreach(int delay in new[]{0,100,250,500,1000,1500,2000,3000})
+            {
+                if(delay>0)Thread.Sleep(delay);
+                if(HidHideManager.RecoverOwner(pid,ticks)){restored=true;break;}
+            }
+            if(!restored)Environment.ExitCode=1;
+            try
+            {
+                var folder=Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[3]));
+                var name=Path.GetFileName(folder);
+                var self=Path.GetFullPath(Environment.ProcessPath!);
+                if(Path.GetDirectoryName(self)==folder&&Path.GetFileName(self)=="IsolationProbe.exe"&&
+                   name.StartsWith("CODMIsolation-",StringComparison.Ordinal)&&Guid.TryParseExact(name["CODMIsolation-".Length..],"N",out _)&&
+                   string.Equals(Path.GetDirectoryName(folder),Path.TrimEndingDirectorySeparator(Path.GetTempPath()),StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(Path.Combine(folder,"request.json"));
+                    File.Delete(Path.Combine(folder,"result.json"));
+                }
+            }
+            catch{} // The running EXE is locked by Windows.
             return true;
         }
         return false;

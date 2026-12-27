@@ -19,11 +19,15 @@ public static class SafeFiles
     {
         string? at=Path.GetFullPath(path);
         while(!string.IsNullOrEmpty(at))
-        {if((Directory.Exists(at)||File.Exists(at))&&(File.GetAttributes(at)&FileAttributes.ReparsePoint)!=0)throw new IOException("路径包含链接或重解析点，已停止："+at);at=Path.GetDirectoryName(at);}
+        {
+            try{if((File.GetAttributes(at)&FileAttributes.ReparsePoint)!=0)throw new IOException("路径包含链接或重解析点，已停止："+at);}
+            catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+            at=Path.GetDirectoryName(at);
+        }
     }
     public static string Child(string root,string relative)
     {
-        if(Path.IsPathRooted(relative)||relative.Split('/','\\').Any(p=>p is ".." or "."))throw new IOException("文件清单路径越界");
+        if(Path.IsPathRooted(relative)||relative.Split('/','\\').Any(p=>string.IsNullOrEmpty(p)||p.EndsWith('.')||p.EndsWith(' ')||p.IndexOfAny(Path.GetInvalidFileNameChars())>=0))throw new IOException("文件清单路径越界");
         string full=Path.GetFullPath(Path.Combine(root,relative.Replace('/',Path.DirectorySeparatorChar)));
         if(!Within(full,root))throw new IOException("文件清单路径越界");NoLinks(full);return full;
     }
@@ -55,29 +59,123 @@ public static class SafeFiles
         foreach(string d in directories.AsEnumerable().Reverse())Directory.Delete(d,false);
         if(Directory.Exists(full))throw new IOException("目录仍存在："+full);
     }
-    public static List<string> RemoveInstalledFiles(string root,bool keepRecovery)
+    internal static void DeleteInstalledFile(string path)
     {
-        var record=InstallRecord.Load(Path.Combine(root,Product.RecordName));var retained=new List<string>();
-        if(!keepRecovery)retained.AddRange(LocalRecovery.Remove(root));
+        UpgradeTransaction.Retry(Path.GetFileName(path),()=>{
+            NoLinks(path);
+            File.Delete(path);
+        });
+    }
+    public static List<string> RemoveInstalledFiles(string root,bool keepRecovery,List<string>? preserved=null,Action? unregister=null)
+    {
+        var record=InstallRecord.Load(Child(root,Product.RecordName));
+        var blocked=new List<string>();
         var extras=record.Portable?new[]{PortablePackage.Manifest,"准备组件.cmd","清理卸载.cmd"}:Array.Empty<string>();
-        foreach(string name in Product.PayloadNames.Where(n=>n!=Product.UninstallName&&!n.StartsWith("components/")).Concat(new[]{"install.log","ViGEmBus-install.log","HidHide-install.log","repair-files.json"}).Concat(extras).Where(n=>!keepRecovery||n!="repair-files.json"))
+        var files=Product.PayloadNames.Where(n=>n!=Product.UninstallName&&!n.StartsWith("components/"))
+            .Concat(["install.log","ViGEmBus-install.log","HidHide-install.log","repair-files.json"])
+            .Concat(extras).Where(n=>!keepRecovery||n!="repair-files.json").ToArray();
+        var packages=Product.PayloadNames.Where(n=>n.StartsWith("components/")).Select(n=>Child(root,n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string components=Child(root,"components"),helper=Child(root,Product.UninstallName);
+        foreach(string name in files)
         {
-            string path=Child(root,name);try{if(File.Exists(path))File.Delete(path);}catch(Exception ex){retained.Add(name+"："+ex.Message);}
+            string path=Child(root,name);
+            try{DeleteInstalledFile(path);}catch(DirectoryNotFoundException){}catch(Exception ex){blocked.Add(name+"："+ex.Message);}
         }
-        if(!keepRecovery&&retained.Count==0)
+        if(keepRecovery||blocked.Count!=0)return blocked;
+        blocked.AddRange(LocalRecovery.Remove(root));
+        if(blocked.Count!=0)return blocked;
+        var expected=new HashSet<string>(new[]{Product.RecordName,Product.UninstallName,"components"}.Select(n=>Child(root,n)),StringComparer.OrdinalIgnoreCase);
+        var unrelated=Directory.EnumerateFileSystemEntries(root).Where(p=>!expected.Contains(p)).ToList();
+        if(Directory.Exists(components))unrelated.AddRange(Directory.EnumerateFileSystemEntries(components).Where(p=>!packages.Contains(p)));
+        if(unrelated.Count!=0)
         {
-            string components=Child(root,"components");
-            var expected=new HashSet<string>(new[]{Product.RecordName,Product.UninstallName,"components"}.Select(n=>Child(root,n)),StringComparer.OrdinalIgnoreCase);
-            var unknown=Directory.EnumerateFileSystemEntries(root).Where(p=>!expected.Contains(p)).ToList();
-            if(Directory.Exists(components))unknown.AddRange(Directory.EnumerateFileSystemEntries(components).Where(p=>!Product.PayloadNames.Where(n=>n.StartsWith("components/")).Select(n=>Child(root,n)).Contains(p,StringComparer.OrdinalIgnoreCase)));
-            if(unknown.Count>0)retained.AddRange(unknown.Select(p=>"保留非清单文件："+Path.GetFileName(p)));
-            else
+            var notes=unrelated.Select(p=>"已保留非安装清单项目："+Path.GetRelativePath(root,p));
+            if(preserved==null){blocked.AddRange(notes);return blocked;}
+            preserved.AddRange(notes);
+        }
+        foreach(string path in packages)if(File.Exists(path))DeleteInstalledFile(path);
+        RemoveIfEmpty(components);
+        // Keep the official recovery entry and receipt until every preceding
+        // deletion has succeeded. Unexpected files are never deleted recursively.
+        unregister?.Invoke();
+        DeleteInstalledFile(helper);
+        DeleteInstalledFile(Child(root,Product.RecordName));
+        try{RemoveIfEmpty(root);}
+        catch(IOException) when(preserved!=null){preserved.Add("安装文件已移除，目录仍被占用："+root);}
+        catch(UnauthorizedAccessException) when(preserved!=null){preserved.Add("安装文件已移除，目录由系统保留："+root);}
+        return blocked;
+    }
+    private static void RemoveIfEmpty(string folder)
+    {
+        NoLinks(folder);
+        if(Directory.Exists(folder)&&!Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder,false);
+    }
+    public static void RemoveUserData(List<string> preserved)
+    {
+        foreach(var location in new[]{Environment.SpecialFolder.ApplicationData,Environment.SpecialFolder.LocalApplicationData})
+        {
+            string parent=Environment.GetFolderPath(location);
+            if(string.IsNullOrWhiteSpace(parent)||!Path.IsPathFullyQualified(parent))throw new IOException("无法确认当前用户的配置目录");
+            RemoveKnownData(Child(parent,"CODMControllerProbe"),location==Environment.SpecialFolder.ApplicationData,preserved);
+        }
+    }
+    internal static void RemoveKnownData(string root,bool roaming,List<string> preserved)
+    {
+        NoLinks(root);
+        if(!Directory.Exists(root))return;
+        if(!string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(root)),"CODMControllerProbe",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("无法确认用户数据目录");
+        void Remove(string relative)
+        {
+            string file=Child(root,relative);
+            if(File.Exists(file))File.Delete(file);
+        }
+        if(roaming)
+        {
+            string library=Child(root,"voice-library.json");
+            if(File.Exists(library)&&new FileInfo(library).Length<=4*1024*1024)
             {
-                foreach(string name in Product.PayloadNames.Where(n=>n.StartsWith("components/")).Append(Product.UninstallName)){string f=Child(root,name);if(File.Exists(f))File.Delete(f);}
-                if(Directory.Exists(components))Directory.Delete(components,false);
-                File.Delete(Path.Combine(root,Product.RecordName));Directory.Delete(root,false);
+                try{
+                    using var json=System.Text.Json.JsonDocument.Parse(File.ReadAllText(library));
+                    if(json.RootElement.ValueKind==System.Text.Json.JsonValueKind.Object && json.RootElement.TryGetProperty("Clips",out var clips)
+                       && clips.ValueKind==System.Text.Json.JsonValueKind.Array)
+                    foreach(var clip in clips.EnumerateArray())
+                    {
+                        if(clip.ValueKind!=System.Text.Json.JsonValueKind.Object||!clip.TryGetProperty("File",out var f)||f.ValueKind!=System.Text.Json.JsonValueKind.String)continue;
+                        string leaf=f.GetString()!;
+                        if(leaf.IndexOfAny(Path.GetInvalidFileNameChars())<0 && Path.GetFileName(leaf)==leaf &&
+                           new[]{".wav",".mp3",".ogg",".m4a"}.Contains(Path.GetExtension(leaf),StringComparer.OrdinalIgnoreCase))
+                            Remove("voice/"+leaf);
+                    }
+                }catch(System.Text.Json.JsonException){/* Keep unidentifiable audio copies. */}
             }
+            foreach(string name in new[]{"settings.json","settings.json.bak","settings.json.damaged","voice-library.json"})Remove(name);
+            RemoveIfEmpty(Child(root,"voice"));
         }
-        return retained;
+        else
+        {
+            foreach(string name in new[]{"crash.log","test_log.txt","sony_diag.log","maintenance/connection-repair-last.json","maintenance/HidHide-orphan-cleanup.log"})Remove(name);
+            foreach(var package in Drivers.Packages)Remove("drivers/"+package.File);
+            string logs=Child(root,"maintenance/driver-logs");
+            if(Directory.Exists(logs))
+            foreach(string path in Directory.EnumerateFiles(logs))
+            {
+                string name=Path.GetFileName(path);
+                if(System.Text.RegularExpressions.Regex.IsMatch(name,@"^(?:ViGEmBus|HidHide)-\d{8}-\d{6}-\d{3}-[a-f0-9]{32}\.log(?:-bundle\.log)?$"))
+                    Remove("maintenance/driver-logs/"+name);
+            }
+            string maintenance=Child(root,"maintenance");
+            if(Directory.Exists(maintenance))
+            foreach(string folder in Directory.EnumerateDirectories(maintenance,"isolation-*").ToArray())
+            {
+                string name=Path.GetFileName(folder);
+                if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^isolation-[a-f0-9]{32}$"))continue;
+                foreach(string report in new[]{"before.json","outside-access.json","converter-access.json"})Remove("maintenance/"+name+"/"+report);
+                RemoveIfEmpty(folder);
+            }
+            RemoveIfEmpty(logs);RemoveIfEmpty(maintenance);RemoveIfEmpty(Child(root,"drivers"));
+        }
+        RemoveIfEmpty(root);
+        if(Directory.Exists(root))preserved.Add("保留未确认归属的文件或未完成的恢复记录："+root);
     }
 }

@@ -31,7 +31,7 @@ internal static class Program
         string installRoot=WindowsIntegration.ExistingRootOrDefault();int updateRoot=Array.IndexOf(args,"--update-root");
         if(updateRoot>=0&&updateRoot+1<args.Length)
         {
-            try{installRoot=SafeFiles.ValidateRoot(args[updateRoot+1]);SafeFiles.CheckInstallTarget(installRoot);}
+            try{installRoot=SafeFiles.ValidateRoot(args[updateRoot+1]);WindowsIntegration.InspectTarget(installRoot,_=>{});}
             catch(Exception ex){MessageBox.Show("原安装位置无法用于更新："+ex.Message,"更新尚未开始");return;}
         }
         WizardForm? form=null;form=new(true,installRoot,Readme(),(root,_,_)=>Task.Run(()=>new SetupRunner(u=>form!.UpdateProgress(u)).Run(root)),WindowsIntegration.Restart);Application.Run(form);

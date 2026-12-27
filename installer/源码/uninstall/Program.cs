@@ -16,8 +16,15 @@ internal static class Program
             if(!WaitForPreviousProcess(args))return;
             string recordPath=Path.Combine(AppContext.BaseDirectory,Product.RecordName);
             int recordArg=Array.IndexOf(args,"--record");if(recordArg>=0&&recordArg+1<args.Length)recordPath=args[recordArg+1];
-            if(!repair&&args.Contains("--portable")&&!args.Contains("--relaunched")&&!File.Exists(recordPath))PortablePackage.Initialize(AppContext.BaseDirectory);
+            recordPath=Path.GetFullPath(recordPath);
+            bool resume=args.Contains("--resume");
+            if(resume && (repair||args.Contains("--prepare")||!File.Exists(recordPath)))return;
+            if(!args.Contains("--relaunched")&&!recordPath.Equals(Path.Combine(AppContext.BaseDirectory,Product.RecordName),StringComparison.OrdinalIgnoreCase))
+                throw new IOException("请从对应安装目录打开维护工具。");
+            if(!repair&&!args.Contains("--relaunched")&&!File.Exists(recordPath)&&recordArg<0&&File.Exists(Path.Combine(AppContext.BaseDirectory,PortablePackage.Manifest)))
+                PortablePackage.Initialize(AppContext.BaseDirectory,allowRepair:!args.Contains("--prepare"));
             var record=repair?null:InstallRecord.Load(recordPath);
+            if(resume && (record==null || !Ownership.CanResume(record,ExitPolicy.Boot)))return;
             string running=Environment.ProcessPath??throw new IOException("无法读取卸载器路径");
             bool relaunched=args.Contains("--relaunched");
             if(!relaunched)
@@ -26,10 +33,14 @@ internal static class Program
                 bool commandLine=args.Contains("--run");
                 var start=new ProcessStartInfo(copy){UseShellExecute=false,CreateNoWindow=commandLine,WindowStyle=commandLine?ProcessWindowStyle.Hidden:ProcessWindowStyle.Normal};start.ArgumentList.Add("--relaunched");start.ArgumentList.Add("--record");start.ArgumentList.Add(recordPath);
                 if(repair&&!args.Contains("--repair"))start.ArgumentList.Add("--repair");
-                foreach(string arg in args.Where(a=>a!="--record"&&a!=recordPath))start.ArgumentList.Add(arg);
+                for(int i=0;i<args.Length;i++){if(args[i]=="--record"){i++;continue;}start.ArgumentList.Add(args[i]);}
                 Process.Start(start)?.Dispose();return;
             }
             bool cleanCaches=false;string temp=Path.GetDirectoryName(running)!;
+            if(!string.Equals(Path.GetDirectoryName(temp),Path.TrimEndingDirectorySeparator(Path.GetTempPath()),StringComparison.OrdinalIgnoreCase)||
+                !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(temp),@"^CODM-Uninstall-[a-f0-9]{32}$"))
+                throw new IOException("请从原安装目录启动卸载程序。");
+            SafeFiles.NoLinks(running);
             try
             {
                 if(repair)
@@ -57,16 +68,33 @@ internal static class Program
                 }
                 if(args.Contains("--run"))
                 {
-                    var outcome=new UninstallRunner(_=>{}).Run(recordPath,!args.Contains("--keep-drivers"),!args.Contains("--keep-data")).GetAwaiter().GetResult();
+                    bool keepDrivers=args.Contains("--keep-drivers");
+                    bool removeOriginal=args.Contains("--remove-drivers")&&!keepDrivers;
+                    bool deleteData=args.Contains("--delete-data")&&!args.Contains("--keep-data");
+                    var outcome=new UninstallRunner(_=>{}).Run(recordPath,removeOriginal,deleteData,keepDrivers,resume).GetAwaiter().GetResult();
                     int report=Array.IndexOf(args,"--report");if(report>=0&&report+1<args.Length)File.WriteAllText(args[report+1],JsonSerializer.Serialize(outcome,Product.Json));cleanCaches=outcome.Success&&!outcome.RestartRequired;Environment.ExitCode=outcome.Success?(outcome.RestartRequired?3010:0):1;return;
                 }
                 string readme;using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.readme")!)using(var reader=new StreamReader(stream))readme=reader.ReadToEnd();
                 WizardForm? form=null;form=new(false,record.Root,readme,(_,drivers,data)=>Task.Run(()=>new UninstallRunner(u=>form!.UpdateProgress(u)).Run(recordPath,drivers,data)),WindowsIntegration.Restart);
-                if(record.UninstallPending)form.SetCleanupChoices(record.RemoveDrivers,record.DeleteData);
-                if(args.Contains("--resume"))form.Shown+=async(_,_)=>form.ShowResult(await Task.Run(()=>new UninstallRunner(u=>form.UpdateProgress(u)).Run(recordPath,record.RemoveDrivers,record.DeleteData)));
+                if(WindowsIntegration.OtherInstallationExists(record))form.ProtectSharedSettings();
+                else if(resume)form.SetCleanupChoices(record.RemoveDrivers,false);
+                if(resume)form.Shown+=async(_,_)=>
+                {
+                    form.SetCleanupRunning();
+                    var completed=await Task.Run(()=>new UninstallRunner(u=>form.UpdateProgress(u)).Run(recordPath,record.RemoveDrivers,record.DeleteData,resume:true));
+                    if(!form.IsDisposed)form.ShowResult(completed);
+                };
                 Application.Run(form);cleanCaches=form.CleanupCachesOnClose;
             }
-            finally{ExitCleanup.Start(temp,cleanCaches);}
+            finally
+            {
+                if(cleanCaches)
+                {
+                    try{cleanCaches=record!=null&&!record.Portable&&!WindowsIntegration.OtherInstallationExists(record);}
+                    catch{cleanCaches=false;}
+                }
+                ExitCleanup.Start(temp,cleanCaches);
+            }
         }
         catch(Exception ex){MessageBox.Show((repair?"未执行连接修复：":"未执行卸载：")+ex.Message+"\n请从完整的安装目录或修复包启动。",repair?"修复提示":"卸载提示",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }

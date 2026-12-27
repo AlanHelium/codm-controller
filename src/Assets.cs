@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 
 namespace CODMControllerProbe;
 
@@ -9,17 +9,17 @@ namespace CODMControllerProbe;
 internal static class Assets
 {
     // ---- 配色（暖色浅底 + 活力橙，AI 生图风格）----
-    public static readonly Color CreamBg = Color.FromArgb(23, 25, 28);   // #FDF6E9 奶油底
-    public static readonly Color CardWhite = Color.FromArgb(32, 35, 39); // #FFFFFF 卡片白
+    public static readonly Color CreamBg = Color.FromArgb(21, 24, 28);   // #FDF6E9 奶油底
+    public static readonly Color CardWhite = Color.FromArgb(33, 38, 44); // #FFFFFF 卡片白
     public static readonly Color MainText = Color.FromArgb(242, 240, 235);  // #1F2937 主文字
-    public static readonly Color SubText = Color.FromArgb(160, 164, 169);  // #6B7280 次要文字
-    public static readonly Color PrimaryOrange = Color.FromArgb(239, 133, 76); // #FB923C 主操作橙
-    public static readonly Color BorderGray = Color.FromArgb(53, 57, 62); // #E5E7EB 描边按钮边框
+    public static readonly Color SubText = Color.FromArgb(177, 186, 197);  // #6B7280 次要文字
+    public static readonly Color PrimaryOrange = Color.FromArgb(249, 132, 68); // #FB923C 主操作橙
+    public static readonly Color BorderGray = Color.FromArgb(61, 69, 79); // #E5E7EB 描边按钮边框
     public static readonly Color BorderText = Color.FromArgb(242, 240, 235); // #374151 描边按钮文字
     public static readonly Color OkGreen = Color.FromArgb(0x10, 0xB9, 0x81);  // #10B981 成功/运行绿
     public static readonly Color WarnOrange = Color.FromArgb(0xF5, 0x9E, 0x0B); // #F59E0B 数值/警告橙
     public static readonly Color ErrRed = Color.FromArgb(0xEF, 0x44, 0x44);   // #EF4444 错误红
-    public static readonly Color CanvasDark = Color.FromArgb(26, 28, 31); // #111827 曲线画布深色
+    public static readonly Color CanvasDark = Color.FromArgb(25, 28, 32); // #111827 曲线画布深色
     public static readonly Color CurveBlue = Color.FromArgb(0x60, 0xA5, 0xFA); // #60A5FA 链路青蓝
     public static readonly Color AccentPurple = Color.FromArgb(0x8B, 0x7F, 0xD4); // #8B7FD4 蓝紫点缀
 

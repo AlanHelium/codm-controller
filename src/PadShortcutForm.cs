@@ -19,7 +19,7 @@ public sealed class PadShortcutForm : Form
         var page=new Panel{Dock=DockStyle.Fill,AutoScroll=true};var body=UiLayout.Stack(20);page.Controls.Add(body);Controls.Add(page);
         _enabled=UiLayout.Check(body,Lang.T("启用手柄快捷键","Enable pad shortcut"),initial.Enabled,_=>{});
         UiLayout.Add(body,UiLayout.Text(Lang.T("启用后选中的手柄键专用于此快捷键，不再触发原游戏动作；双键组合需要两键同时按住。冲突会在应用前列出。","Selected pad buttons are reserved for this shortcut and no longer trigger original actions. A two-button combo requires both buttons held together. Conflicts are shown before applying.")));
-        _mode=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Font=Assets.Ui(10)};_mode.Items.AddRange(new object[]{Lang.T("两个手柄键 → 一个键盘键","Two pad buttons → one keyboard key"),Lang.T("一个手柄键长按 → 一个键盘键","One held pad button → one keyboard key")});_mode.SelectedIndex=initial.UseCombo?0:1;
+        _mode=new StudioPicker{DropDownStyle=ComboBoxStyle.DropDownList,Font=Assets.Ui(10)};_mode.Items.AddRange(new object[]{Lang.T("两个手柄键 → 一个键盘键","Two pad buttons → one keyboard key"),Lang.T("一个手柄键长按 → 一个键盘键","One held pad button → one keyboard key")});_mode.SelectedIndex=initial.UseCombo?0:1;
         UiLayout.Add(body,UiLayout.Text(Lang.T("触发方式","Trigger method")));UiLayout.Add(body,_mode);
         var sources=initial.Sources.ToArray();_first=KeyboardChordForm.PadPicker(sources.FirstOrDefault(initial.Source));_second=KeyboardChordForm.PadPicker(sources.Length>1?sources[1]:0x0020);
         UiLayout.Add(body,UiLayout.Text(Lang.T("实体手柄键一","First physical pad button")));UiLayout.Add(body,_first);

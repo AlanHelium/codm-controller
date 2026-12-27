@@ -1,4 +1,4 @@
-namespace CODMControllerProbe;
+﻿namespace CODMControllerProbe;
 
 public partial class MainForm
 {
@@ -7,7 +7,7 @@ public partial class MainForm
         // Preserve the reference structure: product, profile card, parameter row, actions.
         var page=new Panel {Dock=DockStyle.Fill,AutoScroll=false,BackColor=StudioTheme.Background,
             Padding=new Padding(Dpi.Px(32),Dpi.Px(26),Dpi.Px(32),Dpi.Px(22)),Margin=Padding.Empty};
-        _studioContent.Controls.Add(page);
+        _homePage=page;_studioContent.Controls.Add(page);page.SendToBack();
         var body=new TableLayoutPanel {Dock=DockStyle.Fill,AutoSize=false,AutoScroll=false,ColumnCount=1,RowCount=8,Margin=Padding.Empty};
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         int[] compactHeights={100,200,17,32,68,68,48};
@@ -115,10 +115,17 @@ public partial class MainForm
             cell.SizeChanged+=(_,_)=>FitCell();
             var caption=FixedText(title,9,false,StudioTheme.Muted);caption.TextAlign=ContentAlignment.MiddleCenter;
             var value=FixedText("",18,true,StudioTheme.Text);value.TextAlign=ContentAlignment.MiddleCenter;
-            cell.Controls.Add(caption,0,0);cell.Controls.Add(value,0,1);ClickThrough(cell,action);stats.Controls.Add(cell,column,0);FitCell();return value;
+            cell.Controls.Add(caption,0,0);cell.Controls.Add(value,0,1);ClickThrough(cell,action);
+            void Highlight(object? _,EventArgs e){
+                bool over=cell.ClientRectangle.Contains(cell.PointToClient(Cursor.Position));
+                value.ForeColor=over?StudioTheme.Accent:StudioTheme.Text;
+                cell.BackColor=over?StudioTheme.Surface:StudioTheme.Background;
+            }
+            foreach(var c in new Control[]{cell,caption,value}){c.MouseEnter+=Highlight;c.MouseLeave+=Highlight;tips.SetToolTip(c,Lang.T("点击调整","Click to adjust"));}
+            stats.Controls.Add(cell,column,0);FitCell();return value;
         }
-        _studioTier=Stat(0,Lang.T("灵敏度","Sensitivity"),()=>ShowStudioSection(1));
-        _studioAds=Stat(1,Lang.T("开镜倍率","ADS multiplier"),()=>ShowStudioSection(1));
+        _studioTier=Stat(0,Lang.T("灵敏度","Sensitivity"),()=>{_studioStick=1;ShowStudioSection(1);_studioSensitivity?.Focus();});
+        _studioAds=Stat(1,Lang.T("开镜倍率","ADS multiplier"),()=>{_studioStick=2;ShowStudioSection(1);_studioAdsSlider?.Focus();});
         _studioMove=Stat(2,Lang.T("移动方案","Movement"),()=>ShowStudioSection(3));body.Controls.Add(stats,0,5);
         var quick=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty};
         quick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));quick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));quick.RowStyles.Add(new RowStyle(SizeType.Percent,100));

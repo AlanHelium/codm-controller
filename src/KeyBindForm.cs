@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -132,7 +132,7 @@ public sealed class KeyBindForm : Form
 
     private void BeginCapture(int padBit)
     {
-        _captureChanged?.Invoke(true);
+        RefreshRows();_captureChanged?.Invoke(true);
         _capturePadBit = padBit;
         foreach (var (bit, _, keyLbl, _, _) in _rows)
             if (bit == padBit) keyLbl.Text = Lang.T("等待键盘按键…（Esc 取消）", "Waiting for keyboard key… (Esc cancels)");
@@ -167,8 +167,11 @@ public sealed class KeyBindForm : Form
         _flashTimer.Stop();
         // 同一手柄键只保留一条；更新或新增
         var candidate=_bindings.Where(b=>b.PadBit!=padBit).ToList();candidate.Add(PadKeyBind.Of(padBit,k));
-        bool accepted=_confirm==null||await _confirm(candidate);if(IsDisposed)return;if(!accepted){CancelCapture();return;}
-        _bindings.Clear();_bindings.AddRange(candidate);_captureChanged?.Invoke(false);
+        bool accepted;
+        try{Enabled=false;accepted=_confirm==null||await _confirm(candidate);}
+        finally{if(!IsDisposed){Enabled=true;_captureChanged?.Invoke(false);}}
+        if(IsDisposed)return;if(!accepted){CancelCapture();return;}
+        _bindings.Clear();_bindings.AddRange(candidate);
         RefreshRows();
         _hint.Text = Lang.T("已绑定：" + PadNameOf(padBit) + " → " + k.Name + "。", "Bound: " + PadNameOf(padBit) + " → " + k.Name + ".");
         _hint.ForeColor = Color.FromArgb(5, 150, 105);
@@ -177,7 +180,7 @@ public sealed class KeyBindForm : Form
 
     private void ClearBind(int padBit)
     {
-        if (_capturePadBit == padBit) { _capturePadBit = -1; _flashTimer.Stop(); }
+        if (_capturePadBit>=0) CancelCapture();
         _bindings.RemoveAll(b => b.PadBit == padBit);
         RefreshRows();
         _hint.Text = Lang.T("已清除：" + PadNameOf(padBit) + " 恢复原生手柄输出。", "Cleared: " + PadNameOf(padBit) + " restores native pad output.");

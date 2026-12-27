@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Windows.Forms;
 
 namespace CODMControllerProbe;
@@ -111,7 +111,7 @@ public sealed class SettingsForm : Form
         Action<bool, int, bool, int, int> onFireModeChanged, int initialSection = -1, Action? onReport = null, Func<string>? movementStatus = null, Func<string>? mappingStatus = null, Action? onCleanup = null,
         bool keyboardChordsEnabled=false,List<PadKeyboardChord>? keyboardChords=null,Func<bool,IEnumerable<PadKeyboardChord>,Task<bool>>? onKeyboardChords=null,
         bool experimentalCursorEnabled=false,int experimentalCursorKey=0x0040,Func<bool,int,Task<bool>>? onExperimentalCursor=null,
-        Func<List<PadKeyBind>,Task<bool>>? confirmKeyboardBindings=null,Action<bool>? captureChanged=null,Func<(bool Enabled,List<PadKeyboardChord> Bindings)>? readKeyboardChords=null,Func<PadShortcut>? readShortcut=null,Func<PadShortcut,Task<bool>>? onShortcut=null,Func<XInputNative.XInputGamepad?>? readPhysical=null,Func<HoldOptions>? readHolds=null,Func<string,bool,bool>? onHoldEnabled=null,Func<bool>? readRun=null,Action? onBrandSettings=null,Action? onUpdate=null,Action? onRepair=null,int inputChannel=0,Action<int>? onInputChannel=null)
+        Func<List<PadKeyBind>,Task<bool>>? confirmKeyboardBindings=null,Action<bool>? captureChanged=null,Func<(bool Enabled,List<PadKeyboardChord> Bindings)>? readKeyboardChords=null,Func<PadShortcut>? readShortcut=null,Func<PadShortcut,Task<bool>>? onShortcut=null,Func<XInputNative.XInputGamepad?>? readPhysical=null,Func<HoldOptions>? readHolds=null,Func<string,bool,bool>? onHoldEnabled=null,Func<bool>? readRun=null,Action? onBrandSettings=null,Action? onUpdate=null,Action? onRepair=null,int inputChannel=0,Action<int>? onInputChannel=null,bool pageMotion=true,Action<bool>? motionChanged=null)
     {
         _versionLevel = versionLevel;
         _onSensLevel = onSensLevel;
@@ -177,7 +177,34 @@ Dpi.Scale = Math.Max(1f, DeviceDpi / 96f);
         StartPosition = FormStartPosition.CenterParent;
         Font=Assets.Ui(9.5f); Assets.Skin(this);
         BackColor=Color.FromArgb(244,246,249);
-        var shell=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Margin=Padding.Empty};
+        TableLayoutPanel? shell=null;
+        // Embedded settings are single-page forms. Do not build and immediately
+        // discard a second sidebar, header, footer and six unused scroll panes.
+        if(initialSection>=0){
+            for(int i=0;i<SectionNames.Length;i++){
+                if(i!=initialSection){_pages.Add((null!,null!));continue;}
+                var page=new StudioScrollPanel{Dock=DockStyle.Fill,AutoScroll=true,Padding=new Padding(Dpi.Px(8),Dpi.Px(8),Dpi.Px(8),Dpi.Px(12)),AccessibleName=SectionNames[i],BackColor=StudioTheme.Background};
+                var stack=UiLayout.Stack();page.Controls.Add(stack);_pages.Add((page,stack));
+                // Scrollbars change the available width. Commit wrapping before a
+                // transition begins. Recheck on ordinary resizes outside navigation.
+                int lastWidth=0;
+                bool fitting=false;
+                _settleStudioLayout=()=>{
+                    if(fitting||page.IsDisposed||!page.Visible||!page.IsHandleCreated)return;
+                    fitting=true;
+                    try{
+                        for(int pass=0;pass<3&&lastWidth!=page.ClientSize.Width;pass++){
+                            lastWidth=page.ClientSize.Width;
+                            UiLayout.FitText(stack);
+                            page.PerformLayout();
+                        }
+                    }finally{fitting=false;}
+                };
+                page.SizeChanged+=(_,_)=>{if(Visible&&page.Visible)SettleStudioLayout();};
+                Controls.Add(page);
+            }
+        }else{
+        shell=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Margin=Padding.Empty};
         shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Dpi.Px(184)));
         shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -210,6 +237,7 @@ Dpi.Scale = Math.Max(1f, DeviceDpi / 96f);
         footer.Controls.Add(UiLayout.Text(Lang.T("调整即时生效并自动保存","Changes apply and save immediately")),0,0);
         var done=new StudioButton {Text=Lang.T("完成","Done"),AutoSize=true,MinimumSize=new Size(Dpi.Px(100),Dpi.Px(40)),DialogResult=DialogResult.OK,Font=Assets.Ui(10f,FontStyle.Bold)};
         Assets.StylePrimary(done); UiLayout.Responsive(done); footer.Controls.Add(done,1,0); shell.Controls.Add(footer,1,2); AcceptButton=done; CancelButton=done;
+        }
 
         // These controls share live local values, so changing one page never restores stale values from another.
         bool wasdOn=_expWasdOn,touchOn=_expTouchOn; int wasdThreshold=_expWasdThr,touchRadius=_expTouchRadius,touchSensitivity=_expTouchSens;
@@ -250,21 +278,25 @@ Dpi.Scale = Math.Max(1f, DeviceDpi / 96f);
         {
             var status=UiLayout.Text(mappingStatus());status.ForeColor=StudioTheme.Accent;UiLayout.Add(keyboard,status);
             var deliveryTimer=new System.Windows.Forms.Timer{Interval=150};deliveryTimer.Tick+=(_,_)=>{if(Visible)status.Text=mappingStatus();};
-            Shown+=(_,_)=>deliveryTimer.Start();Disposed+=(_,_)=>deliveryTimer.Dispose();
+            VisibleChanged+=(_,_)=>deliveryTimer.Enabled=Visible&&!Disposing&&!IsDisposed;Disposed+=(_,_)=>deliveryTimer.Dispose();
         }
         if(onKeyboardChords!=null)
         {
             var comboCard=UiLayout.Card(keys,Lang.T("单键 → 键盘组合","One button → keyboard chord"),Lang.T("一个实体手柄键同时按下两个键盘键，替代原手柄动作。例如 RT → V + B。","One physical pad button presses two keyboard keys and replaces its original action, e.g. RT → V + B."));
             bool chordOn=keyboardChordsEnabled;var chordList=(keyboardChords??new()).Select(c=>c.Normalize()!).Where(c=>c!=null).ToList();
-            var description=UiLayout.Text(chordList.Count==0?Lang.T("尚未设置组合","No chords configured"):string.Join("；",chordList.Select(c=>KeyMap.BitName(c.PadBit)+" → "+c.Name)));UiLayout.Add(comboCard,description);
-            UiLayout.Action(comboCard,Lang.T("配置单键组合映射 →","Configure keyboard chords →"),()=>{if(readKeyboardChords!=null){var state=readKeyboardChords();chordOn=state.Enabled;chordList=state.Bindings;}OpenInline(new KeyboardChordForm(chordOn,chordList,async(en,next)=>{bool accepted=await onKeyboardChords(en,next);if(accepted&&!IsDisposed){chordOn=en;chordList=next;description.Text=Lang.T(en?"已启用：":"已停用：",en?"Enabled: ":"Disabled: ")+string.Join("；",next.Select(c=>KeyMap.BitName(c.PadBit)+" → "+c.Name));}return accepted;}),Lang.T("单键组合映射","Keyboard chord mappings"));},true);
-            if(readKeyboardChords!=null){var stateTimer=new System.Windows.Forms.Timer{Interval=200};stateTimer.Tick+=(_,_)=>{if(Visible){var state=readKeyboardChords();description.Text=Lang.T(state.Enabled?"已启用：":"已停用：",state.Enabled?"Enabled: ":"Disabled: ")+string.Join("；",state.Bindings.Select(c=>KeyMap.BitName(c.PadBit)+" → "+c.Name));}};Shown+=(_,_)=>stateTimer.Start();Disposed+=(_,_)=>stateTimer.Dispose();}
+            static string Summary(bool enabled, List<PadKeyboardChord> items) =>
+                items.Count==0 ? Lang.T("尚未设置组合","No chords configured")
+                    : Lang.T(enabled?"已启用：":"已停用：",enabled?"Enabled: ":"Disabled: ")+
+                      string.Join("；",items.Select(c=>KeyMap.BitName(c.PadBit)+" → "+c.Name));
+            var description=UiLayout.Text(Summary(chordOn,chordList));UiLayout.Add(comboCard,description);
+            UiLayout.Action(comboCard,Lang.T("配置单键组合映射 →","Configure keyboard chords →"),()=>{if(readKeyboardChords!=null){var state=readKeyboardChords();chordOn=state.Enabled;chordList=state.Bindings;}OpenInline(new KeyboardChordForm(chordOn,chordList,async(en,next)=>{bool accepted=await onKeyboardChords(en,next);if(accepted&&!IsDisposed){chordOn=en;chordList=next;description.Text=Summary(en,next);}return accepted;}),Lang.T("单键组合映射","Keyboard chord mappings"));},true);
+            if(readKeyboardChords!=null){var stateTimer=new System.Windows.Forms.Timer{Interval=200};stateTimer.Tick+=(_,_)=>{if(Visible){var state=readKeyboardChords();description.Text=Summary(state.Enabled,state.Bindings);}};VisibleChanged+=(_,_)=>stateTimer.Enabled=Visible&&!Disposing&&!IsDisposed;Disposed+=(_,_)=>stateTimer.Dispose();}
         }
         if(readShortcut!=null&&onShortcut!=null&&readPhysical!=null&&captureChanged!=null)
         {
             var shortcutCard=UiLayout.Card(keys,Lang.T("双键组合 → 键盘单键","Two pad buttons → one keyboard key"),Lang.T("自选两个手柄键和键盘目标，不再固定为 B；也保留单键长按触发方式。","Choose two pad buttons and any supported keyboard target instead of fixed B; single-button hold is also available."));
             var current=UiLayout.Text(readShortcut().Enabled?readShortcut().Description:Lang.T("未启用","Disabled"));UiLayout.Add(shortcutCard,current);
-            var refresh=new System.Windows.Forms.Timer{Interval=200};refresh.Tick+=(_,_)=>{if(Visible){var s=readShortcut();current.Text=s.Enabled?s.Description:Lang.T("未启用","Disabled");}};Shown+=(_,_)=>refresh.Start();Disposed+=(_,_)=>refresh.Dispose();
+            var refresh=new System.Windows.Forms.Timer{Interval=200};refresh.Tick+=(_,_)=>{if(Visible){var s=readShortcut();current.Text=s.Enabled?s.Description:Lang.T("未启用","Disabled");}};VisibleChanged+=(_,_)=>refresh.Enabled=Visible&&!Disposing&&!IsDisposed;Disposed+=(_,_)=>refresh.Dispose();
             UiLayout.Action(shortcutCard,Lang.T("配置手柄快捷键 →","Configure pad shortcut →"),()=>OpenInline(new PadShortcutForm(readShortcut(),onShortcut,readPhysical,captureChanged),Lang.T("手柄快捷键","Pad shortcut")),true);
         }
         }
@@ -279,7 +311,7 @@ Dpi.Scale = Math.Max(1f, DeviceDpi / 96f);
             var live=UiLayout.Text(movementStatus());live.ForeColor=StudioTheme.Accent;UiLayout.Add(wasd,live);
             UiLayout.Add(wasd,UiLayout.Text(Lang.T("推到外圈时检查实际推幅；若达不到当前阈值，请适当降低阈值。","Check actual travel at the outer ring; lower the threshold if your pad cannot reach it.")));
             var liveTimer=new System.Windows.Forms.Timer{Interval=150};liveTimer.Tick+=(_,_)=>{if(Visible)live.Text=movementStatus();};
-            Shown+=(_,_)=>liveTimer.Start();FormClosed+=(_,_)=>liveTimer.Dispose();Disposed+=(_,_)=>liveTimer.Dispose();
+            VisibleChanged+=(_,_)=>liveTimer.Enabled=Visible&&!Disposing&&!IsDisposed;Disposed+=(_,_)=>liveTimer.Dispose();
         }
         var analog=UiLayout.Card(movement,Lang.T("原生摇杆移动","Analog stick movement"),Lang.T("保留全向移动，L3 可切换静步/奔跑。","Keep analog movement; L3 can toggle walk/run."));
         var runCheck=UiLayout.Check(analog,Lang.T("启用 L3 奔跑切换","Enable L3 walk/run toggle"),_enableRun,_=>{},
@@ -330,7 +362,7 @@ Dpi.Scale = Math.Max(1f, DeviceDpi / 96f);
             holdChecks[2].Check.Text="长按 "+KeyMap.BitName(state.TacticalSource)+" + "+KeyMap.BitName(state.LethalSource)+" 核弹组合 → J";
         }
         RefreshHolds();
-        var holdTimer=new System.Windows.Forms.Timer{Interval=250};holdTimer.Tick+=(_,_)=>{if(Visible)RefreshHolds();};Shown+=(_,_)=>holdTimer.Start();Disposed+=(_,_)=>holdTimer.Dispose();
+        var holdTimer=new System.Windows.Forms.Timer{Interval=250};holdTimer.Tick+=(_,_)=>{if(Visible)RefreshHolds();};VisibleChanged+=(_,_)=>holdTimer.Enabled=Visible&&!Disposing&&!IsDisposed;Disposed+=(_,_)=>holdTimer.Dispose();
         UiLayout.Add(hold,UiLayout.Text("快速交互默认 X → F。需要更改触发键时，先关闭快速交互，再到「键位映射 → 游戏动作键位」重设。"));
 
         }
@@ -356,6 +388,7 @@ Dpi.Scale = Math.Max(1f, DeviceDpi / 96f);
         UiLayout.Action(tests,Lang.T("驱动与连接诊断 →","Driver & connection diagnostics →"),onDiag);
         if(onReport!=null) UiLayout.Action(tests,Lang.T("完整诊断报告 →","Full diagnostic report →"),onReport);
         var config=UiLayout.Card(tools,Lang.T("配置与偏好","Configuration"));
+        if(motionChanged!=null)UiLayout.Check(config,Lang.T("页面切换淡入淡出","Fade between pages"),pageMotion,motionChanged);
         UiLayout.Action(config,Lang.T("导出配置 →","Export configuration →"),onExport);
         UiLayout.Action(config,Lang.T("导入配置 →","Import configuration →"),()=>onImport());
         UiLayout.Action(config,Lang.T("切换中文 / English →","Switch 中文 / English →"),()=>onLang());
@@ -412,9 +445,11 @@ Dpi.Scale = Math.Max(1f, DeviceDpi / 96f);
 
         }
         UiPreview.Attach(this);
-        SelectSection(initialSection>=0?initialSection:0);
-        Shown+=(_,_)=>{UiLayout.FitText(shell);};
+        if(shell!=null){SelectSection(0);Shown+=(_,_)=>UiLayout.FitText(shell);}
     }
+
+    private Action? _settleStudioLayout;
+    internal void SettleStudioLayout()=>_settleStudioLayout?.Invoke();
 
     private Action<Form,string>? _inlineHost;
     private void OpenInline(Form child,string title)
@@ -427,6 +462,7 @@ Dpi.Scale = Math.Max(1f, DeviceDpi / 96f);
         _inlineHost=host;
         int index=Math.Clamp(section,0,_pages.Count-1);
         var page=_pages[index].Page;
+        if(page.Parent==this){MinimumSize=Size.Empty;MaximumSize=Size.Empty;return;}
         page.Parent=null;
         foreach(Control control in Controls.Cast<Control>().ToArray()) control.Dispose();
         Controls.Clear();page.Dock=DockStyle.Fill;page.Visible=true;
